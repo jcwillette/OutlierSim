@@ -1,14 +1,12 @@
 # Robot baselines that carry from season to season
 
-Calibrated three times, each time at the owner's request, against every official qualification match of a season on The Blue Alliance:
+Calibrated three times against every official qualification match of a season on The Blue Alliance:
 
 - 2023: 185 events, 27,076 alliance-matches (`src/games/2023-chargedup/CALIBRATION.md`, ADR 0009);
 - 2024: 190 events, 28,250 alliance-matches, plus Chief Delphi's strategy discussion (`src/games/2024-crescendo/CALIBRATION.md`, ADR 0012). The 2024 blind build used only the 2023 tiers below; how far off that left it is the best evidence of what carries over and what doesn't ("Lessons from 2024");
 - 2025: 203 events, 29,610 alliance-matches, plus Chief Delphi (`src/games/2025-reefscape/CALIBRATION.md`, ADR 0014). The 2025 blind build used the 2023 tiers and the 2024 lessons ("Lessons from 2025").
 
-A new season's blind build starts from these numbers. They describe how real drive teams and robots perform, not how any one game scores, so treat them as **general FRC engineering knowledge**.
-
-**Don't use a season's numbers for a stress test of that season or an earlier one.** The 2023 tiers may inform seasons from 2024 on, the 2024 lessons seasons from 2025 on, the 2025 lessons seasons from 2026 on (including 2027). Never look up the new season's own matches (ADR 0004).
+A new season's build starts from these numbers. They describe how real drive teams and robots perform, not how any one game scores, so treat them as **general FRC engineering knowledge** for any season (ADR 0016). Once the new season has matches, compare with them and tune (`SKILL.md`, "Compare with real matches and tune").
 
 ## What a real qualification match looks like
 
@@ -215,4 +213,4 @@ Run `npm run sim -- --game <id> --random --matches 200`, and `--archetypes <id>,
 - the share of auto points (2023: 27 % of the score) and endgame points (22 %);
 - bonus-RP rates against the designers' intent. 2023's real rates were Sustainability 24 % and Activation 57 % across the season, and 14 % / 52 % at in-season events. 2024's were MELODY 39 % (33 % in-season) and ENSEMBLE 18 % (7 % earned on the STAGE in-season). 2025's were AUTO 65 % (59 % in-season), CORAL 18 % (11 %) and BARGE 47 % (42 %).
 
-Report the gaps in `SOURCES.md`. The blind build still never looks at the new season's matches.
+Report the gaps in `SOURCES.md`. Once the season has real matches, compare with those as well.

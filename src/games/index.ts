@@ -15,7 +15,7 @@ import { definition as reefscape2025 } from './2025-reefscape/definition.ts';
 export interface GameEntry {
   definition: GameDefinition;
   hidden?: boolean;
-  /** Only when the owner asks: how to compare against real matches (see tools/calibrate.ts, ADR 0004). */
+  /** How to compare against real matches (see tools/calibrate.ts, ADR 0016). */
   calibration?: CalibrationSpec;
 }
 

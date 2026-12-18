@@ -4,6 +4,31 @@ Format: newest first. One entry per merged PR.
 
 ## Unreleased
 
+- **No more source limits: any source, any time period** (owner request; ADR 0016, superseding ADR 0004 and the source limits in ADR 0009, 0012, 0014 and 0015). The blind-build rule existed to stress-test the pipeline, and the 2023-2025 stress tests are done and recorded.
+  - Builds may use the season's own matches (TBA, Statbotics, match13, scouting, match video), Chief Delphi, build blogs, robot reveals and remembered results.
+  - The calibrated baselines apply to any season, earlier ones included.
+  - Real-match comparison and tuning (`npm run calibrate`) are a normal step once a season has matches, not an owner-only opt-in. Each tuned value is still recorded with its earlier value in `CALIBRATION.md`, and every value is still cited by where it came from.
+  - Updated: the `frc-game-from-manual` skill (`SKILL.md`, `robot-baselines.md`, `extraction-checklist.md`, `strategy-brief.md`), `CLAUDE.md`, `README.md`, the roadmap, the tool and template comments.
+  - The calibrated games' records of what was built blind stay as history.
+
+- **Strategy brief: a handoff from the kickoff strategy analysis to the game build** (owner request; ADR 0015). `.claude/skills/frc-game-from-manual/strategy-brief.md` tells the strategy specialist what the sim needs, section by section:
+  - game facts and the robot-to-robot rules quoted word for word;
+  - the design space and cycle math with its components (alignment precision rated against earlier games);
+  - auto, endgame and human-player expectations, and RP forecasts;
+  - every hidden lever;
+  - the robot population in seven tiers for an average in-season event;
+  - roles, alliance strategies, lineups, and hypotheses to test with `npm run alliances`.
+
+  Every claim in the brief is labeled: manual page, model, analogue season, judgment, or (since spec revision 3) the season's own play. `SKILL.md` reads it when there is one:
+  - drop 1 (kickoff day) cross-checks the extraction;
+  - drop 2 (day 3-5) sets robot types, roles, lineups and bot valuation in a follow-up PR;
+  - its forecasts are checks, not targets;
+  - `work/<id>/strategy-results.md` goes back to the specialist.
+
+  No engine or game changes.
+  - Spec revision 3: the kickoff cutoff is dropped (owner: blind builds were only needed for testing; ADR 0015 amendment). A brief may use the season's own matches, scouting, Chief Delphi and build blogs, labeled `[SEASON <source>]`, with the data's date in the header. The build cites them as such; measured values stay checks unless the owner asks to tune to the real season.
+  - Spec revision 2, after the 2026 dry-run brief: section I's RP forecasts are derived from section K's robot outputs with the arithmetic shown (the 2026 brief's ENERGIZED 55 % against the 77 % its own tiers implied), and the KitBot is described from its documentation in drop 1 (section D, label `[KIT]`) and placed in a tier in section K.
+
 - **Watching on a phone works.** Every match leaked the previous match's 3D scene (about 250 GPU geometries and 8 textures for 2025), so after a few matches or Monte Carlo replays a phone's browser dropped the WebGL context and the page went white with a sad-face icon. `FieldView.dispose()` now frees a match's scene when the next one starts, and `npm run test:e2e` checks GPU memory stays flat across matches. On touch devices the renderer uses a lower pixel ratio (1.25) and a 1024² shadow map. If the context is lost anyway, the page says so and offers Reload. On narrow screens the indicator chips stack and wrap instead of running off both edges, and the camera label no longer covers the status panel. Spectators on touch devices get buttons for previous / next robot, camera, speed and pause; the pause card has a Resume button; the menu says driving needs a keyboard or gamepad.
 
 - **2025 calibrated to the real season, with the strategies and robots teams really used** (owner request: permission to look past January 2025, Chief Delphi and The Blue Alliance; ADR 0014; `src/games/2025-reefscape/CALIBRATION.md`). Against every official 2025 qualification match (203 events, 29,610 alliance-matches) random alliances at normal now score 92.7 points without fouls vs a real 95.8 (blind build: 102.4). CORAL by level, ALGAE, BARGE points, LEAVE, deep climbs, Coopertition and all three bonus RPs land within about 10 %, and every robot type within ~10 % of its real tier's CORAL, AUTO and climbs.

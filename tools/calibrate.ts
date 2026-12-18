@@ -1,7 +1,7 @@
 /**
  * Compare simulated bot matches with real matches from The Blue Alliance.
  *
- * OPT-IN ONLY (ADR 0004): games are built blind from the manual. Run this only when the owner asks.
+ * Run it whenever a season has real matches (ADR 0016), to compare and tune.
  *
  *   npm run calibrate -- --game <id> [--events 2024casj,2024txhou] [--matches 200] [--difficulty normal]
  *                        [--lineups blueId,redId]  (default: random robots, like the menu's random preset)

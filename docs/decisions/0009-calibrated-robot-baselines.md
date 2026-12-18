@@ -1,6 +1,6 @@
 # 0009: Robot baselines calibrated once on 2023; new seasons stay blind
 
-- Status: accepted
+- Status: accepted; its source limits (blind new seasons, later seasons only) superseded by ADR 0016
 - Date: 2026-11-24
 
 ## Context

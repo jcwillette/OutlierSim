@@ -1,7 +1,7 @@
 import { DEFAULT_METRICS, num, simCount, type CalibrationSpec } from '../../engine/sim/calibration.ts';
 
 /**
- * OPT-IN ONLY (ADR 0004): add this to a game only when the owner asks for a real-match comparison.
+ * Add this to a game once its season has real matches (ADR 0016).
  * Compare sim vs real for <YEAR>. Field names come from `npm run calibrate -- --game <id> --dump`.
  * Register in src/games/index.ts: { definition, calibration }.
  */
