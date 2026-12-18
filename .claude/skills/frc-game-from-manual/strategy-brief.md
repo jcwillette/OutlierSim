@@ -4,6 +4,11 @@ This file is for the **strategy specialist**: the kickoff analysis that runs alo
 
 The specialist delivers one markdown file per season, `<year>-<slug>-strategy-brief.md`, with the sections in "The brief, section by section" below, in that order and under those headings.
 
+**Spec revision 2** (2026-12-18), after the 2026 REBUILT dry run:
+
+- **Ranking points (section I)**: each forecast rate is now derived from section K's robot outputs, with the arithmetic shown. The 2026 brief forecast ENERGIZED at 55 %, while its own tiers implied about 75 %.
+- **KitBot (sections D and K)**: the KitBot is described from its documentation in drop 1, its own block in section D, then placed in a tier in section K. The 2026 brief left it as a guess. New label `[KIT]`.
+
 ## What OutlierSim is, and why it wants the brief
 
 OutlierSim turns an FRC game manual into a 3D browser game. A student drives one robot in a 3v3 match. The other five robots are bots, dealt from **seven robot types, one per seventh of the real robots at an average in-season event**, best to worst. A random alliance should play like a typical qualification match, not a district championship. Students can also pick alliance presets (lineups), give bots jobs (roles) and watch bot-only matches with win probabilities.
@@ -58,6 +63,7 @@ Each number and each forecast carries one label:
 | `[TU nn]`       | Stated or changed by a Team Update                                            |
 | `[V m:ss]`      | Seen in the reveal video at that time                                         |
 | `[DWG]`         | Field drawings or AprilTag table                                              |
+| `[KIT]`         | The KitBot documentation (name the document and its date)                     |
 | `[MODEL]`       | Computed: show the arithmetic or the inputs                                   |
 | `[ANALOG yyyy]` | Carried over from a named earlier season, with what it was there              |
 | `[JUDGMENT]`    | The specialist's call, with a one-line reason                                 |
@@ -88,7 +94,7 @@ The brief must make sense to someone with the manual and no other context.
 ## Delivery
 
 - **File**: `<year>-<slug>-strategy-brief.md`, markdown, the headings below in order, tables where shown. Units as the manual prints them (ft/in, lb) with the page. The sim converts them once, itself.
-- **Drop 1, kickoff day, as early as possible**: sections A-D (header, game facts, robot-to-robot rules, design space). The sim's first playable build ships within hours, and drop 1 is an independent second read of the manual to check its extraction against.
+- **Drop 1, kickoff day, as early as possible**: sections A-D (header, game facts, robot-to-robot rules, design space with the KitBot). The sim's first playable build ships within hours, and drop 1 is an independent second read of the manual to check its extraction against.
 - **Drop 2, kickoff day 3-5**: every section.
 - **Revisions**: each Team Update or Q&A answer that changes anything gets a new revision: bump `Revision` in the header and list what changed under "Changes since last revision".
 - **How it gets to OutlierSim**: the owner uploads the file into the build session (it goes in the git-ignored `work/<id>/`). The two projects share no memory or files, so the brief must be complete in itself.
@@ -162,6 +168,16 @@ Cover:
 - endgame: each option;
 - anything else a robot does: stealing, knocking pieces off, feeding.
 
+3. **The KitBot**, from FIRST's KitBot documentation (published at kickoff), labeled `[KIT]`:
+   - drivetrain: type, motors, gearing, wheels and the free speed the docs give;
+   - frame size, start and extended height (which clearances it fits under), weight with and without bumpers and battery;
+   - how it collects: floor or station only, and how many pieces it holds;
+   - how it scores: which targets, place or shoot, from where;
+   - endgame, if any, and what its documented auto does;
+   - the upgrades teams commonly add in the first weeks `[JUDGMENT]`.
+
+   If the documentation isn't out by drop 1, say so and add it in drop 2. Don't guess the KitBot from the manual.
+
 **Sim use**: each robot type's intake (`timeSec`, floor or station only, reach and height), `place` times, `shooter` (exit speed, spread, reload, range, turret), capacity and endgame times. Mechanism times are hardware only; the drive team's time is added separately.
 
 ### E. Scoring actions and cycle math
@@ -224,6 +240,15 @@ One row per RP and per bonus:
 - For a cooperative bonus both alliances must work for (Coopertition): how often both alliances will agree, and what each gives up to get it.
 - For a set bonus (links, a full bank): whether teams will build toward it on purpose, and when they give up on it in a match.
 
+**Derive every forecast rate from section K**, and show the arithmetic under the table:
+
+1. **The alliance's mean.** Take the quantity the RP counts (pieces, endgame points, total points) per tier from section K. Average it over the seven tiers, times three robots, plus the human player's share. That is what a random alliance of three different robots gets. This is the same arithmetic as section K's average-alliance check.
+2. **The spread.** Within one event, alliance scores spread with a standard deviation of about a third of the mean (2023, 2024 and 2025 alike) `[ANALOG 2023-2025]`. For a threshold on a sum, the rate is the share of a normal distribution with that mean and spread at or above the threshold.
+3. **Conditions on robot counts.** For a condition that needs several robots to each do something (two climbs, every robot leaving), count it from the per-tier rates instead: the chance that enough of three randomly dealt robots succeed.
+4. **Judgment calls.** If the forecast differs from the derivation (defense, alliances giving up on the RP), give both numbers and the reason.
+
+Worked example, from the 2026 brief's own tiers: the mean alliance scores 3 × (7.8 AUTO + 33.7 TELEOP) + 8 human-player FUEL ≈ 133 FUEL, with a spread of ≈ 44. ENERGIZED (100 FUEL) then comes out at about 77 %, not the brief's 55 %. Either the rate or the tiers had to change.
+
 **Sim use**: how bots value bonuses (`botValue`, `botHold`, whether to push for an RP while it's in reach), and **a check, not a target**: the sim's bonus-RP rates are compared with the forecast, and big gaps get investigated.
 
 ### J. Hidden levers
@@ -270,7 +295,7 @@ One block per tier:
 
 Also list:
 
-- the **KitBot** exactly as its documentation describes it, if available before the cutoff;
+- the **KitBot**: which tier it belongs in, built as documented, and where teams that upgrade it land, with each one's share of its tier (the design itself is in section D);
 - a **dedicated defender**, if any real team would build one (the menu offers it, the random deal doesn't);
 - what a **rookie** or low-resource team's robot can do.
 
@@ -368,6 +393,8 @@ After each build, the sim's session can return a short results file for the spec
 - [ ] Every number labeled; every non-manual value has a confidence.
 - [ ] Robot-to-robot rules quoted word for word, with rule numbers.
 - [ ] Seven tiers plus KitBot, defender (or "none") and rookie robot, describing an average in-season event, not DCMP.
+- [ ] KitBot described from its documentation in section D (or "not out yet"), and placed in a tier in section K.
+- [ ] Every RP forecast in section I derived from section K's outputs, with the arithmetic shown; any judgment override gives both numbers.
 - [ ] Cycle math gives distances, mechanism times and alignment precision, not only totals, and isn't pre-discounted.
 - [ ] Every hidden lever answered, "none" included.
 - [ ] No team-private plans, no named teams, no long manual passages.

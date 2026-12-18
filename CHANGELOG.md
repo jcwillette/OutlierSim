@@ -19,6 +19,7 @@ Format: newest first. One entry per merged PR.
   - `work/<id>/strategy-results.md` goes back to the specialist.
 
   No engine or game changes.
+  - Spec revision 2, after the 2026 dry-run brief: section I's RP forecasts are derived from section K's robot outputs with the arithmetic shown (the 2026 brief's ENERGIZED 55 % against the 77 % its own tiers implied), and the KitBot is described from its documentation in drop 1 (section D, label `[KIT]`) and placed in a tier in section K.
 
 - **Watching on a phone works.** Every match leaked the previous match's 3D scene (about 250 GPU geometries and 8 textures for 2025), so after a few matches or Monte Carlo replays a phone's browser dropped the WebGL context and the page went white with a sad-face icon. `FieldView.dispose()` now frees a match's scene when the next one starts, and `npm run test:e2e` checks GPU memory stays flat across matches. On touch devices the renderer uses a lower pixel ratio (1.25) and a 1024² shadow map. If the context is lost anyway, the page says so and offers Reload. On narrow screens the indicator chips stack and wrap instead of running off both edges, and the camera label no longer covers the status panel. Spectators on touch devices get buttons for previous / next robot, camera, speed and pause; the pause card has a Resume button; the menu says driving needs a keyboard or gamepad.
 
