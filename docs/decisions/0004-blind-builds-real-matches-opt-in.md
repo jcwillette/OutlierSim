@@ -1,6 +1,6 @@
 # 0004: Build games from the manual only; comparing with real matches is opt-in
 
-- Status: accepted
+- Status: superseded by ADR 0016 (2026-12-18)
 - Date: 2026-11-23
 
 ## Context

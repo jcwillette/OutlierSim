@@ -6,9 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 OutlierSim turns an FRC game manual (PDF) and game reveal video into a 3D, single-player, browser-playable simulation of that season's game. The student drives one robot in a 3v3 match with AI partners and opponents. The owner (an FRC mentor) will feed the 2027 manual at kickoff and hand the result to students. Before that, they stress test the pipeline on past seasons. Static site, deployed to GitHub Pages.
 
-**Games are built only from the manual, the reveal video and general FRC engineering knowledge.** The 2027 game will have no matches at kickoff, so nothing in the default pipeline may use real match data. That includes TBA, Statbotics, match13 and remembered results. Past-season stress tests are built the same blind way. Compare with real matches (`npm run calibrate`) **only when the owner explicitly asks** (ADR 0004). A strategy brief from the strategy analysis (ADR 0015) may feed the build. Since 2026-12-18 it may also carry the season's own data, labeled `[SEASON]`, which the build cites as such (and then isn't blind).
+**Any source may be used, from any time period** (ADR 0016, which supersedes the blind-build rule of ADR 0004). At kickoff a new season has only the manual, the reveal video, the strategy brief (ADR 0015) and general FRC knowledge. Once it has matches, compare with them and tune (`npm run calibrate`): The Blue Alliance, Statbotics, match13, Chief Delphi, build blogs and remembered results are all fair game. Every value is still cited by where it came from, and season data is marked as such.
 
-The owner asked three times: for 2023 (ADR 0009), for 2024 (ADR 0012, which also allowed Chief Delphi's strategy discussion) and for 2025 (ADR 0014, also with Chief Delphi). 2025 was first built blind (materials as of January 2025, the 2023 and 2024 builds as the only reference models; ADR 0013). All three seasons are calibrated to their real season (`src/games/<id>/CALIBRATION.md`, each with the blind build's error). The tuned tiers and what carried over between seasons are the skill's season-to-season baselines (`.claude/skills/frc-game-from-manual/robot-baselines.md`): general knowledge for later seasons only (the 2023 tiers from 2024 on, the 2024 lessons from 2025 on, the 2025 lessons from 2026 on), never for a stress test of the season itself or an earlier one.
+The 2023, 2024 and 2025 builds were blind stress tests (ADR 0004, 0013), later calibrated to their real seasons (ADR 0009, 0012, 0014; `src/games/<id>/CALIBRATION.md`, each with the blind build's error). The tuned tiers and what carried over between seasons are the skill's season-to-season baselines (`.claude/skills/frc-game-from-manual/robot-baselines.md`), general knowledge for any season.
 
 ## Commands
 
@@ -33,7 +33,7 @@ npm run alliances -- --game <id> [--candidates all|'a,b:role,c@strategy;...'|@fi
                                      # (the spectator Monte Carlo's runMatchup, in workers) -> win share, margin, RP, bonus RPs
 npm run test:e2e                     # build + Playwright: every game loads, plays, spectates, runs win-probability workers; screenshots in test-results/
 npm run calibrate -- --game <id> [--events 2024casj,...] [--matches 200] [--difficulty normal] [--lineups a,b] [--write | --dump]
-                                     # ONLY when the owner asks: compare sim (random robots) vs real TBA matches;
+                                     # compare sim (random robots) vs real TBA matches, whenever a season has any;
                                      # a spec with `season` uses every official event; --write refreshes CALIBRATION.md's table
 tools/ingest-manual.sh <manual.pdf> <id> [--page N]   # -> work/<id>/manual/ (text per page, topic index, sheets, figures)
 tools/ingest-video.sh <video-file-or-URL> <id> [secs] # -> work/<id>/video/ (frames, scene changes, sheets, captions)
@@ -114,7 +114,7 @@ One generic engine plus one declarative module per game (ADR 0003). Check `docs/
   - `botHints` in the definition: optional AI strategy hints (target weights, endgame preference, defense share).
   - Declarative before custom: protected zones and pins in `fouls`, RPs as `piecesAtLeast` / `endgamePointsAtLeast` / `pointsAtLeast` (ledger sources by base id, `sourceBase()`), nav hints on elements. `custom` RPs and `rules.ts` are for what's truly game-specific.
   - `SOURCES.md`: cites the manual for every number.
-  - Only when the owner asks for a real-match comparison: `calibration.ts` (a `CalibrationSpec` mapping TBA `score_breakdown` fields to sim metrics, copied from `src/games/_template-calibration/` and registered next to the definition in `src/games/index.ts`; a metric's `real` and `sim` also get the other alliance) and the generated `CALIBRATION.md`. 2023, 2024 and 2025 have one.
+  - For a real-match comparison: `calibration.ts` (a `CalibrationSpec` mapping TBA `score_breakdown` fields to sim metrics, copied from `src/games/_template-calibration/` and registered next to the definition in `src/games/index.ts`; a metric's `real` and `sim` also get the other alliance) and the generated `CALIBRATION.md`. 2023, 2024 and 2025 have one.
   - `2023-chargedup` (built blind, then calibrated on the owner's request) is the worked example of:
     - a node grid with adjacency bonuses and a `botValue` for them (`layout.ts`, `rules.ts`);
     - shelf stations, auto docking, and a one-at-a-time Charge Station at its real height (`nav: 'ramp'`);
@@ -163,7 +163,7 @@ Run `npm run build`, then `npx vite preview --port 4173`. Drive it with Playwrig
 
 This is the project's main workflow. Use the `frc-game-from-manual` skill (`.claude/skills/frc-game-from-manual/`).
 
-- `SKILL.md` is the step-by-step pipeline: ingest, extraction checklist, write module, verify (against manual-derived plausibility checks, not real matches), ship. A real-match comparison is an optional, on-request extra.
+- `SKILL.md` is the step-by-step pipeline: ingest, extraction checklist, write module, verify (manual-derived plausibility checks), ship, then compare with real matches and tune once the season has any.
 - `extraction-checklist.md` is filled in before writing any code.
 - `mapping-cookbook.md` maps FRC mechanics onto the schema, `rules.ts` or a documented simplification.
 - `strategy-brief.md` is the format of the optional strategy brief the kickoff strategy analysis supplies (ADR 0015): game facts, quoted robot-to-robot rules, cycle math, seven robot tiers, roles, lineups, hidden levers and hypotheses, with every claim labeled by source, the season's own data (`[SEASON]`) included. It is the requirements document for the strategy specialist, too.
@@ -172,7 +172,7 @@ This is the project's main workflow. Use the `frc-game-from-manual` skill (`.cla
 
 Environment notes:
 
-- `www.thebluealliance.com` is proxy-authenticated in the cloud container, so no key is needed. Elsewhere, set `TBA_KEY`. Use it only for an owner-requested comparison.
+- `www.thebluealliance.com` is proxy-authenticated in the cloud container, so no key is needed. Elsewhere, set `TBA_KEY`.
 - Node's `fetch` only uses the proxy with `NODE_USE_ENV_PROXY=1`. The `calibrate` script sets it.
 - TBA responses are cached in `work/tba-cache/`.
 - YouTube: even when the network allows its pages, YouTube's own bot check refuses video downloads from the cloud container ("Sign in to confirm you're not a bot", every yt-dlp client, 2026-11). Ask the user to upload reveal or match videos.

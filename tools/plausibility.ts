@@ -1,6 +1,6 @@
 /**
- * The skill's Step 4 in one command: is a game definition plausible, judged only against the
- * manual (ADR 0004, no real match data)?
+ * The skill's Step 4 in one command: is a game definition plausible, judged against the manual
+ * (real matches are `npm run calibrate`'s job)?
  *
  *   npm run plausibility -- --game <id> [--matches 12] [--difficulties easy,normal,hard]
  *                          [--lineups all | id,id,...] [--workers N] [--md report.md]

@@ -1,6 +1,6 @@
 # 0012: 2024 calibrated to the real season, with the strategies and robots teams really used
 
-- Status: accepted
+- Status: accepted; its source limits (blind new seasons, later seasons only) superseded by ADR 0016
 - Date: 2026-11-26
 
 ## Context

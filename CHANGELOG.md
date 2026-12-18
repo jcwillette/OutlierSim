@@ -4,6 +4,13 @@ Format: newest first. One entry per merged PR.
 
 ## Unreleased
 
+- **No more source limits: any source, any time period** (owner request; ADR 0016, superseding ADR 0004 and the source limits in ADR 0009, 0012, 0014 and 0015). The blind-build rule existed to stress-test the pipeline, and the 2023-2025 stress tests are done and recorded.
+  - Builds may use the season's own matches (TBA, Statbotics, match13, scouting, match video), Chief Delphi, build blogs, robot reveals and remembered results.
+  - The calibrated baselines apply to any season, earlier ones included.
+  - Real-match comparison and tuning (`npm run calibrate`) are a normal step once a season has matches, not an owner-only opt-in. Each tuned value is still recorded with its earlier value in `CALIBRATION.md`, and every value is still cited by where it came from.
+  - Updated: the `frc-game-from-manual` skill (`SKILL.md`, `robot-baselines.md`, `extraction-checklist.md`, `strategy-brief.md`), `CLAUDE.md`, `README.md`, the roadmap, the tool and template comments.
+  - The calibrated games' records of what was built blind stay as history.
+
 - **Strategy brief: a handoff from the kickoff strategy analysis to the game build** (owner request; ADR 0015). `.claude/skills/frc-game-from-manual/strategy-brief.md` tells the strategy specialist what the sim needs, section by section:
   - game facts and the robot-to-robot rules quoted word for word;
   - the design space and cycle math with its components (alignment precision rated against earlier games);

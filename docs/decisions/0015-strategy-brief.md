@@ -1,6 +1,6 @@
 # 0015: A strategy brief from the kickoff analysis feeds the blind build
 
-- Status: accepted; amended 2026-12-18 (sources)
+- Status: accepted; amended 2026-12-18 (sources); source limits superseded by ADR 0016
 - Date: 2026-12-18
 
 ## Context

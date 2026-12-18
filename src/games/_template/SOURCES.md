@@ -30,7 +30,7 @@ Why each robot archetype has its speeds, capacities and cycle times:
 
 - ...
 
-## Plausibility (blind, manual-derived)
+## Plausibility (manual-derived)
 
 Paste the table and checks from `npm run plausibility -- --game <id>`, then the cycle math by hand.
 

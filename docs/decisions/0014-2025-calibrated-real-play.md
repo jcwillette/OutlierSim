@@ -1,6 +1,6 @@
 # 0014: 2025 calibrated to the real season: knocked-off pieces, drive-forward autos, line-up per target
 
-- Status: accepted
+- Status: accepted; its source limits (blind new seasons, later seasons only) superseded by ADR 0016
 - Date: 2026-11-26
 
 ## Context

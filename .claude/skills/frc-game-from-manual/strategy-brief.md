@@ -372,7 +372,7 @@ The manual's terms the brief relies on, plus any shorthand the brief introduces,
 - **Always derives itself**: drive speeds and accelerations (from the drivetrain choice), the drive team's line-up time (the fitted tier baselines, scaled by precision), reliability numbers, physics, positions (from the manual and drawings).
 - **Uses forecasts as checks, not targets**: per-tier output, RP rates and cycle counts are compared with what the bots do. A gap gets investigated and explained in `SOURCES.md`; the sim isn't forced to match.
 - **Cites the brief**: values that come from it are cited in `SOURCES.md` as the brief's section and label, e.g. `Brief K tier 5 [ANALOG 2024]`.
-- **Cites season data as such**: `[SEASON]` values are marked in `SOURCES.md`. Measured per-tier outputs and RP rates stay checks by default. The sim tunes toward them when the owner asks to tune to the real season, recording each tuned value with its earlier value, as the 2023-2025 calibrations did.
+- **Cites season data as such**: `[SEASON]` values are marked in `SOURCES.md`. Measured per-tier outputs and RP rates can be tuning targets, like real matches. The sim records each tuned value with its earlier value, as the 2023-2025 calibrations did.
 
 ## What comes back
 

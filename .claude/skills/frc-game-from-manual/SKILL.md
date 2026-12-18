@@ -1,19 +1,25 @@
 ---
 name: frc-game-from-manual
-description: Generate a playable OutlierSim game module from an FRC game manual (PDF) and reveal video, using only those sources. Use when the user provides a manual and/or game reveal video, asks to "make the game for <year>", or to add, update or stress-test a season. Comparing against real match data happens only when the user explicitly asks for it.
+description: Generate a playable OutlierSim game module from an FRC game manual (PDF) and reveal video, plus a strategy brief, real match data or any other source that helps. Use when the user provides a manual and/or game reveal video, asks to "make the game for <year>", or to add, update, tune or calibrate a season.
 ---
 
 # FRC game from manual
 
 Turn an FRC game manual (plus the reveal video) into `src/games/<year>-<slug>/`. That folder holds a typed `GameDefinition`, an optional `rules.ts` and `SOURCES.md`. The generic engine does the rest.
 
-At kickoff the owner hands the result to students within hours or days, so **get to a playable, honest game first, then refine**. Every number must be traceable to the manual or marked as an assumption.
+At kickoff the owner hands the result to students within hours or days, so **get to a playable, honest game first, then refine**. Every number must be traceable to its source (the manual, a Team Update, the strategy brief, real matches) or marked as an assumption.
 
-**Build only from the manual, the video and general FRC engineering knowledge.** At kickoff no matches have been played, so the pipeline must never depend on real match data. That holds for past seasons too: a stress test is a blind build, so the owner can judge it the way they'll judge 2027. **Don't look up real match results, scores, scouting data or event statistics** (The Blue Alliance, Statbotics, match13, videos of real matches, your own memory of how that season played out). Do that only if the user explicitly asks for a comparison with real matches. Then follow "Optional: compare with real matches" below.
+**Use any source, from any time period** (ADR 0016). The manual, the video and general FRC engineering knowledge come first, because at kickoff that's all there is. Once a season has matches, use them too:
 
-**The robot baselines in `robot-baselines.md` are general knowledge.** They were calibrated at the owner's request on the 2023 season (ADR 0009), the 2024 season (ADR 0012) and the 2025 season (ADR 0014): how real drive teams, autos, endgames and breakdowns perform, tier by tier, and what carried over from one season to the next ("Lessons from 2024", "Lessons from 2025"). Use them for later seasons only, 2027 included: the 2023 tiers from 2024 on, the 2024 lessons from 2025 on, the 2025 lessons from 2026 on. For an earlier season they would be future knowledge.
+- The Blue Alliance, Statbotics, match13, scouting and match video;
+- Chief Delphi threads, build blogs and robot reveals;
+- what you remember of how a season played out.
 
-**A strategy brief, when the owner supplies one, is an input like the manual** (ADR 0015). The kickoff strategy analysis writes it to the format in `strategy-brief.md` (in this skill folder): game facts, the robot-to-robot rules quoted, the design space, cycle math, the robot population in seven tiers, roles, lineups, hidden levers and hypotheses to test. Since 2026-12-18 it may use any source, the season's own matches, Chief Delphi threads and build blogs included: the owner needed blind builds only for testing. Every value from the season's own play is labeled `[SEASON <source>]`, and the header says what season data was used and how recent it is. Use the brief for the judgment calls (what robots, jobs and strategies the game will have). The numbers the sim fits itself still come from `drivetrain.ts` and `robot-baselines.md`. Cite `[SEASON]` values as such in `SOURCES.md`. Measured outputs and RP rates stay checks unless the owner asks to tune to the real season; then follow "Optional: compare with real matches" below. A build that uses season data isn't a blind build: say so in `SOURCES.md`.
+Compare with real matches and tune to them whenever a season has any ("Compare with real matches and tune" below). Cite where every value came from, and say in `SOURCES.md` which values come from the season's own play.
+
+**The robot baselines in `robot-baselines.md` are general knowledge.** They were calibrated on the 2023 season (ADR 0009), the 2024 season (ADR 0012) and the 2025 season (ADR 0014): how real drive teams, autos, endgames and breakdowns perform, tier by tier, and what carried over from one season to the next ("Lessons from 2024", "Lessons from 2025"). Use them for any season.
+
+**A strategy brief, when the owner supplies one, is an input like the manual** (ADR 0015). The kickoff strategy analysis writes it to the format in `strategy-brief.md` (in this skill folder): game facts, the robot-to-robot rules quoted, the design space, cycle math, the robot population in seven tiers, roles, lineups, hidden levers and hypotheses to test. It may use any source, the season's own matches, Chief Delphi threads and build blogs included. Every value from the season's own play is labeled `[SEASON <source>]`, and the header says what season data was used and how recent it is. Use the brief for the judgment calls (what robots, jobs and strategies the game will have). Drive limits, line-ups and reliability come from `drivetrain.ts` and `robot-baselines.md`. Cite `[SEASON]` values as such in `SOURCES.md`. Its forecasts (`[MODEL]`, `[JUDGMENT]`) are checks. Its measured `[SEASON]` outputs and RP rates can be tuning targets, like real matches ("Compare with real matches and tune" below).
 
 Read `CLAUDE.md` first if it isn't already in context. The schema source of truth is `src/engine/sim/types.ts`, so read it fully before writing a definition. `src/games/0000-reference/` exercises every engine feature; `src/games/2023-chargedup/` is a full real-season build (node grid, shelf stations, a shared platform, declared fouls).
 
@@ -76,7 +82,7 @@ If a strategy brief is in `work/<id>/`, check the checklist against its sections
    - A goal that feeds the opponent (2025's PROCESSOR fed the opposing HUMAN PLAYER's NET) gets a `botValue` of its net worth, the opponent's expected points included. A shared bonus both alliances must work for (Coopertition) is agreed per match, not always on; a set-bonus push (`botValue` toward an RP) should switch off when the alliance can't finish it in the time left.
    - **Real strategies the rules allow** get a role or a hint at kickoff: if pieces may be passed (check the launching rules), declare `passing` and a feeder role (`feeds: true`); if a loading area can be choked, a `defense: 'source'` role; offer them in lineups. 2024's blind build had none of these, and they were the strategies teams talked about all season. A strategy brief's sections J (hidden levers) and L (roles and alliance strategies) are the list to work through: model each lever and role, or name it under Simplifications and in `docs/ROADMAP.md`. Its section I says how bots should value each bonus (`botValue`, `botHold`, a per-match cooperation chance).
 7. Register the game in `src/games/index.ts`, newest first.
-8. Fill in `SOURCES.md` with the manual revision and SHA-256 (and the strategy brief's revision, data-as-of date, season data used and SHA-256, if one was used), every value with its citation and confidence, the fouls with their quoted wording, Simplifications and Open questions (a brief's section O included). Archetype numbers are engineering estimates. Say what each is based on (manual constraints, typical mechanism speeds, the tier baselines), never the new season's match results.
+8. Fill in `SOURCES.md` with the manual revision and SHA-256 (and the strategy brief's revision, data-as-of date, season data used and SHA-256, if one was used), every value with its citation and confidence, the fouls with their quoted wording, Simplifications and Open questions (a brief's section O included). Say what each archetype number is based on: manual constraints, typical mechanism speeds, the tier baselines, the brief, or the season's real matches.
 
 ## Step 4: Verify
 
@@ -91,7 +97,7 @@ npm run test:e2e                           # loads in a browser, no errors, scre
 - **Validation warnings** (missing citations, odd sizes) usually point to extraction mistakes. Resolve them or justify them in SOURCES.md.
 - **`npm run plausibility`** runs validation, the audit, a piece ceiling from the definition, and every lineup against itself at easy / normal / hard in parallel workers (~1-2 min for 7 lineups on 4 cores; `--matches 6 --difficulties normal` for a quick look). Paste its table into `SOURCES.md`, plus the head-to-head table from `--against <typical lineup id> --difficulties normal` (how each preset fares against an ordinary alliance, which is what students pick lineups by). Read every WARN:
   - **Difficulty ordering**: easy < normal < hard on total score.
-  - **Bonus-RP rates**: the GDC sets the thresholds as stretch goals. If `normal` bots reach one in most matches, the archetypes are probably too strong or the threshold was misread. 2023's real rates were 14 % and 52 % at in-season events. Report the rates, and don't tune toward a remembered real rate for the new season.
+  - **Bonus-RP rates**: the GDC sets the thresholds as stretch goals. If `normal` bots reach one in most matches, the archetypes are probably too strong or the threshold was misread. 2023's real rates were 14 % and 52 % at in-season events. Report the rates; once the season has real matches, compare them with the real rates.
   - **Piece ceiling**: pieces available (preload, staged, human player supply) against target capacity. Counts must be above 0 and well below it.
   - **Never used**: a target, endgame action or robot type the bots never score with. Unreachable, an impossible shot, never worth it, or a bot-planning gap (2023: kitbots never auto-dock).
   - **Blue vs red** with identical setups: wins and mean score should match within noise (ADR 0007). The tool gives every cell its own seeds; to confirm a suspicious split, run one lineup mirrored over a few hundred seeds.
@@ -142,14 +148,14 @@ What the 2023, 2024 and 2025 blind builds ran into, so the next one doesn't:
 - **Bots sweep up pieces beside goals** (2025): bots keep their intake up, so a pickup zone in front of a scoring spot hands them pieces they didn't plan for (the blind build "processed" REEF ALGAE in AUTO this way). `knockOff` stations load only on purpose (`RobotCommand.loadFrom`).
 - **Ranking points that need every robot** (2025's AUTO RP: all three LEAVE): real low-tier robots drove forward even when they scored nothing. Without `driveOut` the blind build's AUTO RP came out at a third of real.
 
-## Optional: compare with real matches (only when the user asks)
+## Compare with real matches and tune
 
-Do this only on an explicit request like "compare it with real matches" or "calibrate against TBA". It never happens by default, including for past-season stress tests. It's done as a separate commit or PR, after the blind build has been reviewed.
+Do this whenever the season has real matches: during the season as events finish, or for a past season at any time. Do it as its own commit or PR after the first build, so the earlier values stay on record.
 
-`src/games/2023-chargedup/calibration.ts` and its `CALIBRATION.md` are the worked example: a whole season, random robots, every tuned value with its blind value. 2024's and 2025's add Chief Delphi's strategies, real robot designs per tier, and the blind build's error table.
+`src/games/2023-chargedup/calibration.ts` and its `CALIBRATION.md` are the worked example: a whole season, random robots, every tuned value with its earlier value. 2024's and 2025's add Chief Delphi's strategies, real robot designs per tier, and the blind build's error table.
 
 1. `cp src/games/_template-calibration/calibration.ts src/games/<id>/` and register `calibration` next to the definition in `src/games/index.ts`.
-2. Use the events the user names. For the season's average match, set `season: <year>` instead: every official event of the season (regionals, districts, district championships, the Championship), all qualification matches. If they name nothing, ask.
+2. Use the events the user names. Otherwise, for the season's average match, set `season: <year>`: every official event so far (regionals, districts, district championships, the Championship), all qualification matches.
 3. Run `npm run calibrate -- --game <id> --dump` to see that year's `score_breakdown` fields. Write metrics for auto, teleop and endgame points plus the key piece counts, mobility, endgame states and RP rates. Check what TBA's counts include (2023's `teleopGamePieceCount` counts the auto pieces too; 2025's `teleopReef` is the end state with AUTO CORAL on it, `teleopCoralCount` changed meaning at the Championship, `autoPoints` leaves ALGAE out, and `coopertitionCriteriaMet` is per alliance). A metric's `real` gets the opponent's breakdown and `sim` the opponent's result, for conditions both alliances must meet. For robot tiers, fit each event's matches by least squares, component by component (OPR), rank robot-events by contribution and cut the season into sevenths.
 4. Run the comparison. It plays random robot types (the menu's random preset) at normal difficulty; `--lineups a,b` plays presets instead:
 
@@ -157,5 +163,6 @@ Do this only on an explicit request like "compare it with real matches" or "cali
    npm run calibrate -- --game <id> --matches 200 --write   # refreshes only the generated table in CALIBRATION.md
    ```
 
-5. Report the gaps plainly. That's the point of a stress test. Compare within-event spread, not the season's pooled spread (week 1 and the Championship differ by 2x). Read the real data for rule changes, too: thresholds that differed by event level, or point values. Change archetype numbers only if the user asks for tuning, and note each change, with its blind value, in `CALIBRATION.md`. Record gaps caused by missing engine capability in `docs/ROADMAP.md` under Known gaps.
-6. If the user asks for the tuned numbers to carry forward, update `robot-baselines.md`, which is what the next season's blind build starts from. Never change the blind-build rule itself.
+5. Report the gaps plainly. Compare within-event spread, not the season's pooled spread (week 1 and the Championship differ by 2x). Read the real data for rule changes, too: thresholds that differed by event level, or point values.
+6. Tune the robot types, rules as played and strategies toward the real season, and note each change, with its earlier value, in `CALIBRATION.md`. Record gaps caused by missing engine capability in `docs/ROADMAP.md` under Known gaps.
+7. Carry what generalizes into `robot-baselines.md`, which is what the next season's build starts from.

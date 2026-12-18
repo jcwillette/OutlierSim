@@ -35,6 +35,6 @@ Open the repo in Claude Code and give it the manual PDF and the reveal video. Up
 3. Generate `src/games/<year>-<slug>/`.
 4. Verify it: `npm run plausibility -- --game <id>` checks that the bots can use every part of the field and plays every lineup preset at three difficulties against checks derived from the manual, then browser screenshots.
 
-Games are built only from the manual and video, never from real match data, because the new season has no matches at kickoff. Past seasons are built the same blind way. If you want a comparison with real matches from The Blue Alliance, ask for it (`npm run calibrate`).
+At kickoff a game is built from the manual, the video and an optional strategy brief, because the new season has no matches yet. Once it has matches, the game is compared with them on The Blue Alliance and tuned (`npm run calibrate`). Any source from any time period may be used (ADR 0016).
 
 See `docs/ROADMAP.md` for current status and known gaps.
