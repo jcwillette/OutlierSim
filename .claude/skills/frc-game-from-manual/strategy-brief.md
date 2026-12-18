@@ -4,6 +4,8 @@ This file is for the **strategy specialist**: the kickoff analysis that runs alo
 
 The specialist delivers one markdown file per season, `<year>-<slug>-strategy-brief.md`, with the sections in "The brief, section by section" below, in that order and under those headings.
 
+**Spec revision 3** (2026-12-18): the kickoff cutoff is dropped. A brief may use any source, the season's own matches, Chief Delphi threads and build blogs included, as long as every value from the season's own play is labeled `[SEASON <source>]` and the header says what season data was used and how recent it is (ground rule 1, section A).
+
 **Spec revision 2** (2026-12-18), after the 2026 REBUILT dry run:
 
 - **Ranking points (section I)**: each forecast rate is now derived from section K's robot outputs, with the arithmetic shown. The 2026 brief forecast ENERGIZED at 55 %, while its own tiers implied about 75 %.
@@ -24,28 +26,23 @@ The brief is where those calls get made, by the analysis that is already making 
 
 ## Ground rules (hard)
 
-### 1. Source cutoff: the brief is written as of kickoff
+### 1. Sources: anything, labeled by where it came from
 
-Every OutlierSim game is a **blind build**: made from the manual, the reveal video and general FRC knowledge, never from the season's own matches (ADR 0004). The brief inherits that rule.
+Any source is allowed:
 
-**Allowed:**
+- the manual (the current revision when the brief is written) and Team Updates;
+- the reveal video, field drawings and KitBot documentation;
+- earlier seasons;
+- **the season's own play**: match results (TBA, Statbotics, match13), scouting, match video, Chief Delphi threads, build blogs, robot reveals, and the specialist's own notes on the season.
 
-- the season's Game Manual;
-- Team Updates and Q&A published up to the brief's cutoff date (list them);
-- the reveal and animation video;
-- the official field drawings and AprilTag layout;
-- the KitBot documentation;
-- **knowledge from earlier seasons only**: past games, past meta, past match data, past Chief Delphi threads and build blogs, past season studies.
+The owner dropped the kickoff cutoff on 2026-12-18. Blind briefs were needed only for testing the pipeline on past seasons.
 
-**Not allowed:**
+What the sim still needs is to **know which claims are kickoff reasoning and which are observed**:
 
-- anything from the season's own matches: scores, TBA, Statbotics, match13, scouting, match video, event results;
-- the season's own Chief Delphi strategy threads, build blogs, robot reveals and team build threads;
-- for a past season used as a stress test, **anything from that season or later**. That includes the specialist's own season studies, memory notes, benchmarks and "lessons" for that season or any later one.
+- label every value that comes from the season's own play `[SEASON <source>]`;
+- say in the header what season data was used, and how recent it is.
 
-  Example: a 2026 stress-test brief may use the 2025 NE DCMP winners, not the 2026 ones.
-
-State the cutoff date in the header, and check the brief against it before sending. If something useful falls past the cutoff, leave it out and mention under Open questions that it was left out. The owner can lift the rule for a season. When they do, the header says so, citing the owner's request.
+At kickoff there is none. Later revisions can replace forecasts with what the season shows, which is welcome: each revision should say which forecasts it replaced.
 
 ### 2. Describe the whole field, not our robot
 
@@ -57,16 +54,17 @@ Timing works the same way: forecast **in-season qualification play** (weeks 1-5 
 
 Each number and each forecast carries one label:
 
-| Label           | Meaning                                                                       |
-| --------------- | ----------------------------------------------------------------------------- |
-| `[M p.N]`       | Stated in the manual, page N (add the rule, table or figure: `[M p.34 T6-2]`) |
-| `[TU nn]`       | Stated or changed by a Team Update                                            |
-| `[V m:ss]`      | Seen in the reveal video at that time                                         |
-| `[DWG]`         | Field drawings or AprilTag table                                              |
-| `[KIT]`         | The KitBot documentation (name the document and its date)                     |
-| `[MODEL]`       | Computed: show the arithmetic or the inputs                                   |
-| `[ANALOG yyyy]` | Carried over from a named earlier season, with what it was there              |
-| `[JUDGMENT]`    | The specialist's call, with a one-line reason                                 |
+| Label           | Meaning                                                                                                           |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `[M p.N]`       | Stated in the manual, page N (add the rule, table or figure: `[M p.34 T6-2]`)                                     |
+| `[TU nn]`       | Stated or changed by a Team Update                                                                                |
+| `[V m:ss]`      | Seen in the reveal video at that time                                                                             |
+| `[DWG]`         | Field drawings or AprilTag table                                                                                  |
+| `[KIT]`         | The KitBot documentation (name the document and its date)                                                         |
+| `[MODEL]`       | Computed: show the arithmetic or the inputs                                                                       |
+| `[ANALOG yyyy]` | Carried over from a named earlier season, with what it was there                                                  |
+| `[JUDGMENT]`    | The specialist's call, with a one-line reason                                                                     |
+| `[SEASON src]`  | Observed in the season's own play: name the source and its date (`[SEASON TBA wk 1-3]`, `[SEASON CD 2027-02-10]`) |
 
 Give a confidence of high, med or low wherever the value is not stated in the manual.
 
@@ -96,7 +94,7 @@ The brief must make sense to someone with the manual and no other context.
 - **File**: `<year>-<slug>-strategy-brief.md`, markdown, the headings below in order, tables where shown. Units as the manual prints them (ft/in, lb) with the page. The sim converts them once, itself.
 - **Drop 1, kickoff day, as early as possible**: sections A-D (header, game facts, robot-to-robot rules, design space with the KitBot). The sim's first playable build ships within hours, and drop 1 is an independent second read of the manual to check its extraction against.
 - **Drop 2, kickoff day 3-5**: every section.
-- **Revisions**: each Team Update or Q&A answer that changes anything gets a new revision: bump `Revision` in the header and list what changed under "Changes since last revision".
+- **Revisions**: each Team Update or Q&A answer that changes anything, and each batch of season data worth using, gets a new revision: bump `Revision` in the header and list what changed under "Changes since last revision".
 - **How it gets to OutlierSim**: the owner uploads the file into the build session (it goes in the git-ignored `work/<id>/`). The two projects share no memory or files, so the brief must be complete in itself.
 
 ## The brief, section by section
@@ -108,16 +106,16 @@ Each section says what to write, in what shape, and what the sim does with it.
 ```markdown
 # <YEAR> <GAME NAME> strategy brief
 
-- Revision: 2 (drop 2) · Written: 2027-01-12 · Cutoff: 2027-01-12
+- Revision: 2 (drop 2) · Written: 2027-01-12 · Data as of: 2027-01-12
 - Manual: rev <X>, <date from the footer>, SHA-256 <if known>
 - Team Updates / Q&A read: TU00 (2027-01-09), TU01 (2027-01-11)
 - Reveal video: <title, length> | not seen
 - Other sources: field drawings rev <X>; KitBot docs <date>; earlier seasons used as analogues: 2022-2026
-- Real-data exceptions: none | <the owner's request, quoted, with date>
+- Season data used: none | <sources, e.g. TBA weeks 1-3 (to 2027-03-23), Chief Delphi threads, scouting>
 - Changes since last revision: ...
 ```
 
-**Sim use**: recorded in the game's `SOURCES.md`. The cutoff is checked against the build rule.
+**Sim use**: recorded in the game's `SOURCES.md`, season data included.
 
 ### B. Game facts (a second read of the manual)
 
@@ -360,7 +358,6 @@ Meta claims the sim can measure by playing many matches with the same seeds. Eac
 
 - Rule wording that could be read two ways, with both readings and which one the brief assumed.
 - What to watch in Team Updates and Q&A.
-- Anything left out because of the source cutoff.
 - Anything the specialist couldn't determine.
 
 **Sim use**: the game's `SOURCES.md` Open questions. Assumptions get flagged to the owner.
@@ -375,7 +372,7 @@ The manual's terms the brief relies on, plus any shorthand the brief introduces,
 - **Always derives itself**: drive speeds and accelerations (from the drivetrain choice), the drive team's line-up time (the fitted tier baselines, scaled by precision), reliability numbers, physics, positions (from the manual and drawings).
 - **Uses forecasts as checks, not targets**: per-tier output, RP rates and cycle counts are compared with what the bots do. A gap gets investigated and explained in `SOURCES.md`; the sim isn't forced to match.
 - **Cites the brief**: values that come from it are cited in `SOURCES.md` as the brief's section and label, e.g. `Brief K tier 5 [ANALOG 2024]`.
-- **Refuses** anything past the cutoff or from the season's own matches. That part is left out and the owner is told.
+- **Cites season data as such**: `[SEASON]` values are marked in `SOURCES.md`. Measured per-tier outputs and RP rates stay checks by default. The sim tunes toward them when the owner asks to tune to the real season, recording each tuned value with its earlier value, as the 2023-2025 calibrations did.
 
 ## What comes back
 
@@ -388,8 +385,8 @@ After each build, the sim's session can return a short results file for the spec
 
 ## Checklist before sending
 
-- [ ] Header complete: revision, cutoff, manual revision, Team Updates, analogue seasons, real-data exceptions.
-- [ ] Nothing from the season's own matches, its Chief Delphi threads or its build blogs; for a stress test, nothing from that season or later.
+- [ ] Header complete: revision, data-as-of date, manual revision, Team Updates, analogue seasons, season data used.
+- [ ] Every value from the season's own play labeled `[SEASON <source>]`; a revision says which forecasts it replaced.
 - [ ] Every number labeled; every non-manual value has a confidence.
 - [ ] Robot-to-robot rules quoted word for word, with rule numbers.
 - [ ] Seven tiers plus KitBot, defender (or "none") and rookie robot, describing an average in-season event, not DCMP.

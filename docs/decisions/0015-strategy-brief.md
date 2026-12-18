@@ -1,6 +1,6 @@
 # 0015: A strategy brief from the kickoff analysis feeds the blind build
 
-- Status: accepted
+- Status: accepted; amended 2026-12-18 (sources)
 - Date: 2026-12-18
 
 ## Context
@@ -36,3 +36,13 @@ Two problems stand in the way:
 - **The blind-build test gets weaker if the brief leaks.** A stress test with a brief measures the pipeline plus the analysis, which is what kickoff will look like. That holds only if the brief keeps its cutoff, which is why the header states it and the build checks it.
 - Both projects use the same model on the same manual, so drop 1's cross-check is not fully independent. It still catches misreads, because the two read for different purposes.
 - No engine, schema or game changes. Brief items the engine can't play yet go to Simplifications and the roadmap.
+
+## Amendment (2026-12-18): the brief may use any source
+
+After the 2026 dry-run brief, the owner said blind builds were only needed for testing and asked to relax the brief's cutoff rules.
+
+- **Sources.** A brief may use any source, including the season's own matches, scouting, Chief Delphi threads, build blogs and the specialist's own season notes. "The sources" and "the gate" above no longer apply.
+- **Labels.** Every value from the season's own play is labeled `[SEASON <source>]`, and the header says what season data was used and how recent it is (`Data as of`, `Season data used`). In-season revisions may replace forecasts with observed values.
+- **What the build does with it.** The build cites `[SEASON]` values as such in `SOURCES.md` and says the build isn't blind. Measured outputs and RP rates stay checks unless the owner asks to tune to the real season. Then the calibration workflow applies (ADR 0004's opt-in comparison, recording each tuned value with its earlier value).
+- **What doesn't change.** ADR 0004 still governs what the build itself looks up: the build doesn't query TBA or other match data on its own; season data reaches it only through the brief or an owner-requested calibration.
+- **Consequence.** A build from a brief with season data no longer measures how a kickoff build would do. The 2023-2025 stress tests already did that.

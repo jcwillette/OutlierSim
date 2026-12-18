@@ -12,13 +12,14 @@ Format: newest first. One entry per merged PR.
   - the robot population in seven tiers for an average in-season event;
   - roles, alliance strategies, lineups, and hypotheses to test with `npm run alliances`.
 
-  The brief keeps the blind-build rule: kickoff-time sources only, a stated cutoff, nothing from the season's own matches, Chief Delphi threads or build blogs, and every claim labeled (manual page, model, analogue season, judgment). `SKILL.md` reads it when there is one:
+  Every claim in the brief is labeled: manual page, model, analogue season, judgment, or (since spec revision 3) the season's own play. `SKILL.md` reads it when there is one:
   - drop 1 (kickoff day) cross-checks the extraction;
   - drop 2 (day 3-5) sets robot types, roles, lineups and bot valuation in a follow-up PR;
   - its forecasts are checks, not targets;
   - `work/<id>/strategy-results.md` goes back to the specialist.
 
   No engine or game changes.
+  - Spec revision 3: the kickoff cutoff is dropped (owner: blind builds were only needed for testing; ADR 0015 amendment). A brief may use the season's own matches, scouting, Chief Delphi and build blogs, labeled `[SEASON <source>]`, with the data's date in the header. The build cites them as such; measured values stay checks unless the owner asks to tune to the real season.
   - Spec revision 2, after the 2026 dry-run brief: section I's RP forecasts are derived from section K's robot outputs with the arithmetic shown (the 2026 brief's ENERGIZED 55 % against the 77 % its own tiers implied), and the KitBot is described from its documentation in drop 1 (section D, label `[KIT]`) and placed in a tier in section K.
 
 - **Watching on a phone works.** Every match leaked the previous match's 3D scene (about 250 GPU geometries and 8 textures for 2025), so after a few matches or Monte Carlo replays a phone's browser dropped the WebGL context and the page went white with a sad-face icon. `FieldView.dispose()` now frees a match's scene when the next one starts, and `npm run test:e2e` checks GPU memory stays flat across matches. On touch devices the renderer uses a lower pixel ratio (1.25) and a 1024² shadow map. If the context is lost anyway, the page says so and offers Reload. On narrow screens the indicator chips stack and wrap instead of running off both edges, and the camera label no longer covers the status panel. Spectators on touch devices get buttons for previous / next robot, camera, speed and pause; the pause card has a Resume button; the menu says driving needs a keyboard or gamepad.
