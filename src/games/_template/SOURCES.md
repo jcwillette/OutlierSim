@@ -2,6 +2,7 @@
 
 Generated from the **<YEAR> Game Manual rev <X> (<date>)**, SHA-256 `<sha256sum of the PDF>`, and the reveal video (<duration>).
 Team Updates applied: none yet.
+Strategy brief: none | revision <N>, cutoff <date>, SHA-256 `<sha256>` (`strategy-brief.md` format, ADR 0015).
 
 This is an unofficial simulation for team practice. Every value below is cited. **Confidence**: high (stated), med (derived from drawings), low (estimated or assumed).
 

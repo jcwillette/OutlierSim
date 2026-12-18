@@ -12,6 +12,7 @@ Confidence: **high** (stated explicitly), **med** (derived from a drawing or sev
 | Team Updates read (numbers and dates)                |       |       |
 | Reveal video (file name, length), or "not available" |       |       |
 | Field drawings / AprilTag layout JSON used, if any   |       |       |
+| Strategy brief (revision, cutoff, SHA-256), or none  |       |       |
 
 ## Match
 
