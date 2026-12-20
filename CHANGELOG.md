@@ -4,15 +4,7 @@ Format: newest first. One entry per merged PR.
 
 ## Unreleased
 
-- **2012 Rebound Rumble, a kickoff-day dress rehearsal** (owner request; ADR 0017; `src/games/2012-reboundrumble/`). Built as if 2012 were the coming season, from the 2012 manual (archived final compilation, SHA-256 in `SOURCES.md`), drawing FE-00035 and the rehearsal strategy brief (rev 2): the first build to use a brief. No 2012 match data.
-  - Four Hoops on the opponents' wall (Top 3 / Middle 2 / Bottom 1, +3 in Hybrid), the Fender, the Key, three Bridges and the Barriers at their drawn positions, 18 balls.
-  - **The ball loop**: a scored ball drops into the opponents' Corral and comes back through their Inbound Slot; Inbounders hold 6 and roll the rest onto the Alley, and throw over the station in the last 30 s.
-  - **Bridges**: balance on your half of a Bridge (10 / 20 points); a partner that fails spoils it; Coopertition (+2 QP each) is agreed per match and the alliance sends its surest balancer.
-  - G28 (no touching an opponent on its Key, Alley or Bridge) and G29 pins declared; G16 and G25 called in `rules.ts`.
-  - Seven tank-drive robot types from the brief's tiers (Key sniper to drive-only defender), a feeder role and six lineups.
-  - **Engine** (all opt-in; 2023, 2024, 2025 and the reference game are bit-identical): station supply that grows during a match (`ctx.addStationSupply`), an opponent-only nav wall (`navOpponent`), per-bot endgame valuation (`GameRules.botEndgameValue`, `RobotInfo.archetype`), endgame approach points (`EndgameAction.approach`), and bots no longer plan shots their shooter's `tags` forbid.
-  - `npm run plausibility` counts endgame actions worth 0 points.
-  - Against the brief: random alliances score ~29 points against its ~43 forecast; Coopertition ~6 % against 23 %. Both gaps are explained in `SOURCES.md`; calibrating to real 2012 events is the follow-up.
+- **2012 Rebound Rumble, an isolated dress rehearsal** (owner request; ADR 0017; `src/games/2012-reboundrumble/`). Built as if 2012 were the coming season, from the 2012 manual, drawing FE-00035 and the rehearsal strategy brief; no 2012 match data. Quarantined: no engine, AI, tool or skill changes, and future builds must not use it as an example, a baseline or a lesson. Its simplifications (no ball loop, unlimited Inbound Slot, static Bridges, no per-match Coopertition agreement) are in its `SOURCES.md`.
 
 - **No more source limits: any source, any time period** (owner request; ADR 0016, superseding ADR 0004 and the source limits in ADR 0009, 0012, 0014 and 0015). The blind-build rule existed to stress-test the pipeline, and the 2023-2025 stress tests are done and recorded.
   - Builds may use the season's own matches (TBA, Statbotics, match13, scouting, match video), Chief Delphi, build blogs, robot reveals and remembered results.

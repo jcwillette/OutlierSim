@@ -147,8 +147,6 @@ export function validateDefinition(def: GameDefinition): ValidationIssue[] {
         warn(`endgame[${i}] ${a.id}`, `fallback '${fb.id}' has fewer zones (the robot keeps its zone index)`);
     }
     a.zones.forEach((z, j) => checkRegion(`endgame[${i}].zones[${j}]`, z));
-    if (a.approach && a.approach.length !== a.zones.length)
-      err(`endgame[${i}] ${a.id}`, `approach has ${a.approach.length} points for ${a.zones.length} zones`);
   });
   unique(
     'awards',

@@ -501,8 +501,6 @@ export class Match {
   phase: MatchPhase = 'pre';
   /** Pieces handed out by human player stations so far, per station id. */
   readonly stationUsed = new Map<string, number>();
-  /** Supply the game's rules added to (or took from) a station during the match, per `<id>:<alliance>`. */
-  private readonly stationExtra = new Map<string, number>();
   private readonly stationCooldown = new Map<string, number>();
   private readonly recycleQueue: Array<{ piece: Piece; target: XTarget }> = [];
   /** cos / sin of each aperture's -yaw (constant), for the per-step scoring check. */
@@ -1199,20 +1197,6 @@ export class Match {
     );
   }
 
-  /**
-   * Pieces a station can hand an alliance's robots over the whole match so far: its `supply` plus
-   * what the game's rules added (`RulesContext.addStationSupply`). Infinity for an unlimited station.
-   */
-  stationSupply(st: { id: string; supply?: number }, alliance: Alliance): number {
-    if (st.supply === undefined) return Infinity;
-    return st.supply + (this.stationExtra.get(`${st.id}:${alliance}`) ?? 0);
-  }
-
-  /** Pieces a station still has for an alliance's robots now. */
-  stationLeft(st: { id: string; supply?: number }, alliance: Alliance): number {
-    return this.stationSupply(st, alliance) - (this.stationUsed.get(`${st.id}:${alliance}`) ?? 0);
-  }
-
   /** Whether `r` would knock this station's piece off rather than take it (`knockOff`). */
   knocks(r: Robot, st: XStation): boolean {
     return st.knockOff === true && (r.command.knock === true || !st.pieceTypes.some((t) => r.canHold(t)));
@@ -1226,7 +1210,7 @@ export class Match {
       const key = `${st.id}:${r.alliance}`;
       if ((this.stationCooldown.get(key) ?? 0) > 0) continue;
       const used = this.stationUsed.get(key) ?? 0;
-      if (used >= this.stationSupply(st, r.alliance)) continue;
+      if (st.supply !== undefined && used >= st.supply) continue;
       if (this.knocks(r, st)) {
         if (r.intakeCooldown > 0 || !r.archetype.intake) continue;
         r.stationDwell += dt; // reaching the piece
@@ -1303,14 +1287,6 @@ export class Match {
   /** Extra points the game's rules tell bots a piece in `targetId` is worth now (`GameRules.botValue`). */
   botValue(alliance: Alliance, targetId: string): number {
     return this.def.rules?.botValue?.(this.rulesCtx, alliance, targetId) ?? 0;
-  }
-
-  /**
-   * Extra points the game's rules tell bot `robotId` an endgame action is worth now
-   * (`GameRules.botEndgameValue`).
-   */
-  botEndgameValue(alliance: Alliance, actionId: string, robotId: number): number {
-    return this.def.rules?.botEndgameValue?.(this.rulesCtx, alliance, actionId, robotId) ?? 0;
   }
 
   /** The game's rules tell bots to hold a ready piece for `targetId` for now (`GameRules.botHold`). */
@@ -1848,7 +1824,6 @@ export class Match {
       yaw: r.yaw,
       held: [...r.held],
       endgameAction: r.endgameDone?.actionId ?? null,
-      archetype: r.archetype.id,
       vx: r.vx,
       vy: r.vy,
       cmdX: r.command.vx,
@@ -1879,10 +1854,6 @@ export class Match {
       foul: (against, severity, reason) => m.addFoul(against, severity, reason),
       targetCount: (id) => m.targets.get(id)?.count ?? 0,
       stationUsed: (id, alliance) => m.stationUsed.get(`${id}:${alliance}`) ?? 0,
-      addStationSupply: (id, alliance, n) => {
-        const key = `${id}:${alliance}`;
-        m.stationExtra.set(key, (m.stationExtra.get(key) ?? 0) + n);
-      },
       setTargetEnabled: (id, enabled) => {
         const ts = m.targets.get(id);
         if (ts) ts.enabled = enabled;

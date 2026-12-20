@@ -27,7 +27,6 @@ import {
   RIM_R,
   W,
   balanceSlots,
-  bridgeApproach,
   bridgeEndZone,
   keyRegion,
 } from './layout.ts';
@@ -94,9 +93,8 @@ const stations: HumanPlayerStation[] = [
     zone: INBOUND_ZONE,
     pieceTypes: BALL,
     mode: 'direct',
-    // Supply starts at 0: rules.ts adds each ball the opponents score (it lands in this alliance's
-    // Corral, G31) and rolls balls out onto the Alley when the Inbounders hold more than 6.
-    supply: 0,
+    // Unlimited: the Inbounders always have a ball to feed (the real Corral-to-Inbounder loop, G31,
+    // needs a supply that grows during the match, which the engine doesn't have; SOURCES.md).
     feedIntervalSec: 1.0,
     handoffSec: 0.6,
     source: `${M(22, '2.2.7-2.2.8 Inbound Slot and Corral')}; ${M(34, 'G31-G32')}; feed rate ${B('H')}`,
@@ -118,8 +116,8 @@ const stations: HumanPlayerStation[] = [
     display: { x: CX, y: BLUE_BRIDGE_Y, z: ON_BRIDGE_Z },
     source: `${M(26, 'G05 two Basketballs preset on each Bridge')}; tipping time ${B('E')}`,
   },
-  // The Coopertition Bridge's two balls, one reachable from each alliance's front-court end, plus each
-  // alliance's unused preload allotment (G05), added by rules.ts.
+  // The Coopertition Bridge's two balls, one reachable from each alliance's front-court end. Each
+  // alliance's unused preload allotment (G05) is put on the carpet beside it by rules.ts.
   {
     id: 'coop-balls',
     name: 'Coopertition Bridge balls',
@@ -158,7 +156,6 @@ const bridgeAction = (
   name,
   side: 'blue',
   zones: balanceSlots(CX, BLUE_BRIDGE_Y),
-  approach: bridgeApproach(BLUE_BRIDGE_Y),
   maxRobotsPerZone: 1,
   oneAtATime: true,
   points,
@@ -178,7 +175,6 @@ const endgame: EndgameAction[] = [
     side: 'blue',
     // One robot per alliance, each on its own front-court half of the white Bridge.
     zones: [balanceSlots(CX, CY)[1]!],
-    approach: [bridgeApproach(CY)[1]!],
     maxRobotsPerZone: 1,
     points: 0,
     availableAtRemainingSec: BRIDGE_OPEN_SEC,
@@ -217,7 +213,6 @@ const shooter = (
     reloadSec: number;
     maxRange: number;
     pitchRangeDeg: [number, number];
-    tags: string[];
     passRange?: number;
   },
 ) => ({ pieceTypes: BALL, height: frameHeight, ...s });
@@ -239,7 +234,6 @@ const archetypes: RobotArchetype[] = [
       reloadSec: 0.45,
       maxRange: 5.5,
       pitchRangeDeg: [45, 70],
-      tags: ['top', 'middle'],
     }),
     alignSec: 2.5,
     auto: { pieces: 2, leave: false, success: 0.85 },
@@ -264,7 +258,6 @@ const archetypes: RobotArchetype[] = [
       reloadSec: 0.6,
       maxRange: 4.6,
       pitchRangeDeg: [55, 62],
-      tags: ['top', 'middle'],
       passRange: 9,
     }),
     alignSec: 4.5,
@@ -285,13 +278,13 @@ const archetypes: RobotArchetype[] = [
     capacity: { ball: 3 },
     intake: { pieceTypes: BALL, timeSec: 0.5, reach: 0.15, maxHeight: 0.3, floor: false },
     shooter: shooter(1.0, {
-      exitSpeed: 8,
+      // Too slow for the Top Hoop: from 1.0 m at 80 deg the ball rises at most (5.4 sin 80)^2 / 2g =
+      // 1.44 m, short of the 2.49 m Top rim plus the ball's radius; the Middle rim is 1.55 m up.
+      exitSpeed: 5.4,
       spreadDeg: 3,
       reloadSec: 0.8,
       maxRange: 2.8, // key-to-fender shots: bots stand up to 0.4 m behind a spot kept inside 0.9 x range
       pitchRangeDeg: [60, 80],
-      tags: ['middle'],
-      passRange: 8,
     }),
     place: { bottom: 1.0 },
     alignSec: 5.5,
@@ -378,7 +371,7 @@ export const definition: GameDefinition = {
   year: 2012,
   name: 'Rebound Rumble',
   summary:
-    'Basketball: shoot foam balls into your four Hoops on the far wall (Top 3, Middle 2, Bottom 1; +3 each in the 15 s Hybrid). Scored balls go to the OPPONENTS\u2019 Inbounders. End balanced on your Bridge (10 per robot, 20 max) or, in qualifications, balance one robot on the white Coopertition Bridge with an opponent for +2 ranking points each.',
+    'Basketball: shoot foam balls into your four Hoops on the far wall (Top 3, Middle 2, Bottom 1; +3 each in the 15 s Hybrid). Your Inbounders feed balls through the slot at your end of the Alley. End balanced on your Bridge (10 per robot, 20 max) or, in qualifications, balance one robot on the white Coopertition Bridge with an opponent for +2 ranking points each.',
   timing: {
     autoSec: 15,
     transitionSec: 0,

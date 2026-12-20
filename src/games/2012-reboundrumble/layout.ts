@@ -1,5 +1,5 @@
 import { IN, cite, feet, poly, rect } from '../../engine/sim/authoring.ts';
-import type { FieldElement, Region2D, Vec2, Vec3 } from '../../engine/sim/types.ts';
+import type { FieldElement, Region2D, Vec3 } from '../../engine/sim/types.ts';
 
 /**
  * 2012 REBOUND RUMBLE court geometry, shared by `definition.ts` and `rules.ts`.
@@ -209,8 +209,6 @@ export const ELEMENTS: FieldElement[] = [
     color: b.color,
     friction: 1.0,
     nav: 'ramp',
-    // G25: "Robots may not contact or otherwise interfere with the opposing Alliance Bridge."
-    ...(b.side === 'blue' ? { navOpponent: 'wall' as const } : {}),
     source: `${M(21, '2.2.5: 48 x 88 in, 12 in up when level, double hinge')}; ${D(2, 'centered on the center line, long side along the court')}`,
   })),
   // One Barrier between blue's Bridge and the Coopertition Bridge; its rotation is the other one.
@@ -257,11 +255,4 @@ export const INBOUND_ZONE = rect(0.45, 0.4, 1.1, 1.2);
  */
 export function balanceSlots(x: number, y: number, dy = 0.35): Region2D[] {
   return [-1, 1].map((k) => rect(x + k * 0.49 - 0.09, y - dy, x + k * 0.49 + 0.09, y + dy));
-}
-/** Where bots line up before driving onto each `balanceSlots` spot: on the center line, past the ramp's foot. */
-export function bridgeApproach(y: number): Vec2[] {
-  return [
-    { x: BRIDGE_X0 - 0.8, y },
-    { x: BRIDGE_X1 + 0.8, y },
-  ];
 }

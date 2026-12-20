@@ -30,8 +30,8 @@ export const GAMES: GameEntry[] = [
   { definition: crescendo2024, calibration: crescendo2024Calibration },
   // The owner asked for a real-match comparison of 2023 (ADR 0004): see its CALIBRATION.md.
   { definition: chargedUp2023, calibration: chargedUp2023Calibration },
-  // A kickoff-day dress rehearsal (2026-12): built from the 2012 manual, field drawing FE-00035 and a
-  // rehearsal strategy brief only, as if 2012 were the coming season. See its SOURCES.md.
+  // An isolated kickoff-day dress rehearsal (ADR 0017): uses only existing engine features, and is
+  // never an example or a lesson for other seasons. See its SOURCES.md.
   { definition: reboundRumble2012 },
   { definition: reference, hidden: false },
 ];

@@ -344,8 +344,6 @@ export class BotBrain implements RobotController {
   private stuckTimer = 0;
   private stuckFrom: Vec2 = { x: 0, y: 0 };
   private detour: Vec2 | null = null;
-  /** The endgame spot (`action:zone`) whose `EndgameAction.approach` point this bot has passed. */
-  private approached = '';
   private readonly skill: Skill;
   /** Piece id -> match time until which this bot ignores it (it got stuck going for it). */
   private readonly blacklist = new Map<number, number>();
@@ -528,7 +526,7 @@ export class BotBrain implements RobotController {
       case 'station': {
         if (p.knock) {
           const st = m.game.stations.find((x) => x.id === p.stationId)!;
-          return m.stationLeft(st, r.alliance) > 0;
+          return (m.stationUsed.get(`${st.id}:${r.alliance}`) ?? 0) < (st.supply ?? Infinity);
         }
         return r.held.length < r.totalCapacity && (p.pieceType === undefined || r.canHold(p.pieceType));
       }
@@ -615,7 +613,7 @@ export class BotBrain implements RobotController {
       if (t.place && placeTime !== null)
         consider(pts, this.travelBetween(r, from, regionCenter(t.place.zone)) + placeTime + m.alignSec(r, t));
       const sh = r.archetype.shooter;
-      if (t.aperture && sh?.pieceTypes.includes(type) && shooterMayAim(sh, t)) {
+      if (t.aperture && sh?.pieceTypes.includes(type)) {
         const spot = shotSpots(m, r, t).nearest(from);
         if (spot) consider(pts, this.travelBetween(r, from, spot) + sh.reloadSec + 0.4);
       }
@@ -670,7 +668,8 @@ export class BotBrain implements RobotController {
         if (m.phase === 'auto' && !st.auto) continue; // human players feed in teleop
         if ((st.alliance && st.alliance !== r.alliance) || !canReachHandoff(r, st)) continue;
         if (!st.pieceTypes.some((t) => intake.pieceTypes.includes(t))) continue;
-        if (m.stationLeft(st, r.alliance) <= 0) continue;
+        const used = m.stationUsed.get(`${st.id}:${r.alliance}`) ?? 0;
+        if (st.supply !== undefined && used >= st.supply) continue;
         const c = regionCenter(st.zone);
         best = Math.min(
           best,
@@ -730,12 +729,7 @@ export class BotBrain implements RobotController {
         }
       }
       const sh = r.archetype.shooter;
-      if (
-        t.aperture &&
-        sh &&
-        shooterMayAim(sh, t) &&
-        r.held.some((h) => sh.pieceTypes.includes(h) && t.accepts.includes(h))
-      ) {
+      if (t.aperture && sh && r.held.some((h) => sh.pieceTypes.includes(h) && t.accepts.includes(h))) {
         const best = shotSpots(m, r, t).nearest(r);
         if (best) {
           const aim = t.aimPoint ?? t.aperture.center;
@@ -799,7 +793,8 @@ export class BotBrain implements RobotController {
       if ((this.spotBlacklist.get(st.id) ?? 0) > m.time) continue;
       const types = st.pieceTypes.filter((t) => r.canHold(t) && intake.pieceTypes.includes(t));
       if (!types.length) continue;
-      if (m.stationLeft(st, r.alliance) <= 0) continue;
+      const used = m.stationUsed.get(`${st.id}:${r.alliance}`) ?? 0;
+      if (st.supply !== undefined && used >= st.supply) continue;
       const point = grid.nearestFree(regionCenter(st.zone));
       if (!pointInRegion(point, st.zone)) continue;
       const claim = `station:${st.id}`;
@@ -841,7 +836,8 @@ export class BotBrain implements RobotController {
     for (const st of m.game.stations) {
       if (!st.knockOff || (st.alliance && st.alliance !== r.alliance) || !canReachHandoff(r, st)) continue;
       if ((this.spotBlacklist.get(st.id) ?? 0) > m.time) continue;
-      if (m.stationLeft(st, r.alliance) <= 0) continue;
+      const used = m.stationUsed.get(`${st.id}:${r.alliance}`) ?? 0;
+      if (used >= (st.supply ?? Infinity)) continue;
       const clear = m.botStationValue(r.alliance, st.id);
       if (clear <= 0) continue;
       const point = grid.nearestFree(regionCenter(st.zone));
@@ -954,7 +950,6 @@ export class BotBrain implements RobotController {
         if (this.claimedByOther(m, r, spot.claim)) continue;
         if ((a.maxRobotsPerZone ?? Infinity) <= 1 && spotOccupied(m, r, spot.zone)) continue;
         const pts = expectedEndgamePoints(m, r, a, auto);
-        if (m.def.rules?.botEndgameValue && pts <= 0) continue;
         const utility = pts / (rank >= 0 ? rank + 1 : 1) - this.travelTime(m, r, point);
         if (!best || utility > best.utility)
           best = { plan: { kind: 'endgame', actionId: a.id, zoneIndex, point }, utility, claim: spot.claim };
@@ -1601,11 +1596,9 @@ export class BotBrain implements RobotController {
         const s = this.steer(m, r, p.point, false);
         const sh = r.archetype.shooter!;
         const yaw = Math.atan2(p.aim.y - r.y, p.aim.x - r.x);
-        const canNow = m.canShootAt(r, p.targetId);
-        // Stop short of the spot only where the shot is on: a short-range shooter's outer spots sit
-        // closer than 0.4 m to the edge of its range, so it would otherwise stop out of range for good.
         const near = s.dist < 0.4;
         if (near) this.arrivedFor += dt;
+        const canNow = m.canShootAt(r, p.targetId);
         const settled = near && r.speed < 0.25 && this.arrivedFor >= this.skill.dwell;
         // The game says the shot is about to be worth more (`GameRules.botHold`): wait a little.
         const hold = settled && this.arrivedFor < HOLD_LIMIT_SEC && m.botHold(r.alliance, p.targetId);
@@ -1628,19 +1621,8 @@ export class BotBrain implements RobotController {
         };
       }
       case 'endgame': {
-        const a = m.game.endgame.find((e) => e.id === p.actionId)!;
-        // A zone reached through an approach point (the foot of a narrow ramp): that point first.
-        const via = a.approach?.[p.zoneIndex];
-        const key = `${p.actionId}:${p.zoneIndex}`;
-        // (Passed it, then pushed or driven well away: go round again.)
-        if (via && this.approached === key && Math.hypot(via.x - r.x, via.y - r.y) > 2.5)
-          this.approached = '';
-        if (via && this.approached !== key && !pointInRegion(r, a.zones[p.zoneIndex]!)) {
-          const sv = this.steer(m, r, via, false);
-          if (sv.dist >= 0.3) return { ...cmd, vx: sv.vx, vy: sv.vy, intake: false };
-          this.approached = key;
-        }
         const s = this.steer(m, r, p.point, false);
+        const a = m.game.endgame.find((e) => e.id === p.actionId)!;
         const inside = pointInRegion(r, a.zones[p.zoneIndex]!);
         return {
           ...cmd,
@@ -2022,12 +2004,11 @@ export function safeLead(m: Match, alliance: Alliance): boolean {
 function expectedEndgamePoints(m: Match, r: Robot, a: XEndgame, auto: boolean): number {
   const value = (x: XEndgame) => (auto ? (x.autoPoints ?? x.points) : x.points);
   const chance = r.archetype.endgameSuccess?.[a.baseId] ?? 1;
-  const bonus = m.botEndgameValue(r.alliance, a.id, r.id);
-  if (chance >= 1) return value(a) + bonus;
+  if (chance >= 1) return value(a);
   const fallback = a.fallback
     ? m.game.endgame.find((e) => e.baseId === a.fallback && e.alliance === a.alliance)
     : undefined;
-  return chance * value(a) + (1 - chance) * (fallback ? value(fallback) : 0) + bonus;
+  return chance * value(a) + (1 - chance) * (fallback ? value(fallback) : 0);
 }
 
 /**
@@ -2283,9 +2264,4 @@ export function attachBots(m: Match, setup: TeamSetup): Map<number, BotBrain> {
 function capability(r: Robot): number {
   const a = r.archetype;
   return (a.shooter ? 2 : 0) + Object.keys(a.place ?? {}).length + (a.intake ? 1 : 0) + r.totalCapacity * 0.5;
-}
-
-/** Whether a shooter's `tags` let it aim at `t` (the same test as `Match.shotOption`). */
-function shooterMayAim(sh: { tags?: string[] }, t: XTarget): boolean {
-  return !sh.tags || sh.tags.some((tag) => t.tags?.includes(tag) || t.baseId === tag);
 }

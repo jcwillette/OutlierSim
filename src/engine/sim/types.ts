@@ -80,12 +80,6 @@ export interface FieldElement {
    */
   nav?: 'auto' | 'wall' | 'ramp' | 'none';
   /**
-   * How the OTHER alliance's bots treat a sided element, when it differs from `nav`: 'wall' for an
-   * alliance's own structure the opponents may not touch (2012 G25: each alliance's BRIDGE is a ramp
-   * for its own robots and off limits to the other's). Default: as `nav`. Physics is unchanged.
-   */
-  navOpponent?: 'wall';
-  /**
    * For a structure robots drive under (`nav: 'none'`): the height, m, below which a robot fits.
    * Robots whose frame is taller treat it as a wall (their nav grid), as physics already does.
    */
@@ -322,12 +316,6 @@ export interface EndgameAction {
    * nothing and the robot is free to try again.
    */
   fallback?: string;
-  /**
-   * Bots only: one point per zone that a bot drives through before heading into that zone, such as
-   * the foot of a narrow ramp, so it drives straight on instead of trying to climb on from the side
-   * (2012's Bridges). Blue's frame, like `zones`.
-   */
-  approach?: Vec2[];
   source?: Citation;
 }
 
@@ -723,8 +711,6 @@ export interface RobotInfo {
   yaw: number;
   held: readonly string[];
   endgameAction: string | null;
-  /** Its robot type (`RobotArchetype.id`). */
-  archetype: string;
   /** Field velocity, m/s (who drove into whom, for contact rules). */
   vx: number;
   vy: number;
@@ -748,12 +734,6 @@ export interface RulesContext {
   targetCount(expandedTargetId: string): number;
   /** Pieces a station (expanded id) has handed to an alliance's robots so far (its `supply` used). */
   stationUsed(expandedStationId: string, alliance: Alliance): number;
-  /**
-   * Give a station `n` more pieces for an alliance's robots (negative takes some back): a human
-   * player's supply that grows as pieces come back (2012: balls scored on a wall go to that
-   * alliance's INBOUNDERS). Only for a station with a `supply` (an unlimited one stays unlimited).
-   */
-  addStationSupply(expandedStationId: string, alliance: Alliance, n: number): void;
   setTargetEnabled(expandedTargetId: string, enabled: boolean): void;
   setTargetMultiplier(expandedTargetId: string, multiplier: number): void;
   robots(): readonly RobotInfo[];
@@ -803,14 +783,6 @@ export interface GameRules {
    * piece; the only value of knocking it off (`HumanPlayerStation.knockOff`).
    */
   botStationValue?(ctx: RulesContext, alliance: Alliance, stationId: string): number;
-  /**
-   * Bots only: points to add to what endgame action `actionId` (expanded id) is worth to `alliance`'s
-   * bots now, besides its `points`: a ranking-point bonus it earns (2012's Coopertition Bridge, agreed
-   * per match), or the risk it puts on a teammate's points (2012: a robot that tips the Alliance
-   * Bridge spoils it for a surer balancer). `robotId` is the bot deciding. When a game has this hook,
-   * bots skip an action whose expected worth (success-weighted points plus this) is 0 or less.
-   */
-  botEndgameValue?(ctx: RulesContext, alliance: Alliance, actionId: string, robotId: number): number;
 }
 
 /** Optional strategy hints for the generic bot AI. */
