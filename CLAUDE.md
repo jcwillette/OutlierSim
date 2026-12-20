@@ -42,6 +42,7 @@ npm run check -- --game <id> [--quick] [--e2e] [--workers N]
                                      # one game's Step 4: typecheck, lint, its per-game tests (GAME=<id>), plausibility -> work/<id>/plausibility.md, [build + browser smoke test]
 GAME=<id>[,<id>] npx vitest run tests/games.test.ts tests/audit.test.ts tests/symmetry.test.ts   # the per-game tests for these games only
 node tests/e2e/smoke.cjs --game <id> # the browser smoke test for one game, on the last build
+npm run shots -- --game <id> [--times 1,20,80,140]   # overhead / sideline / chase / driver screenshots of a bot match -> test-results/shots/<id>/ (on the last build)
 tools/ingest-manual.sh <manual.pdf> <id> [--page N]   # -> work/<id>/manual/ (text per page, topic index, sheets, figures)
 tools/ingest-video.sh <video-file-or-URL> <id> [secs] # -> work/<id>/video/ (frames, scene changes, sheets, captions)
 ```

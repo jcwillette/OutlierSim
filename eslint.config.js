@@ -21,6 +21,7 @@ export default tseslint.config(
         console: 'readonly',
         process: 'readonly',
         document: 'readonly', // used inside Playwright page callbacks
+        requestAnimationFrame: 'readonly',
       },
     },
     rules: { '@typescript-eslint/no-require-imports': 'off' },

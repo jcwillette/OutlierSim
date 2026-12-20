@@ -16,9 +16,11 @@ import {
   gaussian,
   makeRng,
   pointInRegion,
+  regionBounds,
   turnTo,
   wrapAngle,
   yawFromQuat,
+  type Bounds,
 } from './math.ts';
 import { assertValid } from './validate.ts';
 import type {
@@ -330,6 +332,9 @@ export function shooterMayAim(
   return !sh.tags || sh.tags.some((tag) => t.tags?.includes(tag) || t.baseId === tag);
 }
 
+/** `stationsFor` with nothing in reach (shared, so a tick without a station allocates nothing). */
+const NO_STATIONS: XStation[] = [];
+
 export function canReachHandoff(r: Robot, st: { handoffHeight?: number }): boolean {
   return st.handoffHeight === undefined || (r.archetype.intake?.maxHeight ?? 0.3) >= st.handoffHeight;
 }
@@ -527,6 +532,8 @@ export class Match {
   /** Pieces handed out by human player stations so far, per station id. */
   readonly stationUsed = new Map<string, number>();
   private readonly stationCooldown = new Map<string, number>();
+  /** Each station zone's box, for `stationsFor`. */
+  private readonly stationBounds = new Map<XStation, Bounds>();
   private readonly recycleQueue: Array<{ piece: Piece; target: XTarget }> = [];
   /** cos / sin of each aperture's -yaw (constant), for the per-step scoring check. */
   private readonly apertureTrig = new Map<object, [number, number]>();
@@ -1222,14 +1229,22 @@ export class Match {
    * off, `HumanPlayerStation.knockOff`).
    */
   stationsFor(r: Robot): XStation[] {
-    if (r.mechDown) return [];
-    return this.game.stations.filter(
-      (st) =>
-        (!st.alliance || st.alliance === r.alliance) &&
-        canReachHandoff(r, st) &&
-        pointInRegion(r, st.zone) &&
-        (st.pieceTypes.some((t) => r.canHold(t)) || (st.knockOff === true && !!r.archetype.intake)),
-    );
+    if (r.mechDown) return NO_STATIONS;
+    const x = r.x;
+    const y = r.y;
+    let out: XStation[] | null = null;
+    for (const st of this.game.stations) {
+      if (st.alliance && st.alliance !== r.alliance) continue;
+      // Every tick, for every robot: a box test first, the zone test only for the stations nearby.
+      let b = this.stationBounds.get(st);
+      if (!b) this.stationBounds.set(st, (b = regionBounds(st.zone)));
+      if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
+      if (!canReachHandoff(r, st) || !pointInRegion(r, st.zone)) continue;
+      if (!st.pieceTypes.some((t) => r.canHold(t)) && !(st.knockOff === true && !!r.archetype.intake))
+        continue;
+      (out ??= []).push(st);
+    }
+    return out ?? NO_STATIONS;
   }
 
   /** Whether `r` would knock this station's piece off rather than take it (`knockOff`). */
