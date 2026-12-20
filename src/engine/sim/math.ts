@@ -119,11 +119,11 @@ export function footprint(x: number, y: number, yaw: number, length: number, wid
   const hl = length / 2;
   const hw = width / 2;
   return [
-    [hl, hw],
-    [hl, -hw],
-    [-hl, -hw],
-    [-hl, hw],
-  ].map(([a, b]) => ({ x: x + a! * c - b! * s, y: y + a! * s + b! * c }));
+    { x: x + hl * c - hw * s, y: y + hl * s + hw * c },
+    { x: x + hl * c - -hw * s, y: y + hl * s + -hw * c },
+    { x: x + -hl * c - -hw * s, y: y + -hl * s + -hw * c },
+    { x: x + -hl * c - hw * s, y: y + -hl * s + hw * c },
+  ];
 }
 
 /**
@@ -201,16 +201,21 @@ function segmentsMeet(p: Vec2, q: Vec2, r: Vec2, s: Vec2, proper: boolean): bool
   const d4 = orient(p, q, s);
   if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
   if (proper) return false;
-  const on = (a: Vec2, b: Vec2, c: Vec2) =>
+  return (
+    (d1 === 0 && onSegment(r, s, p)) ||
+    (d2 === 0 && onSegment(r, s, q)) ||
+    (d3 === 0 && onSegment(p, q, r)) ||
+    (d4 === 0 && onSegment(p, q, s))
+  );
+}
+
+/** `c` (known collinear with a-b) lies within the segment's bounding box. */
+function onSegment(a: Vec2, b: Vec2, c: Vec2): boolean {
+  return (
     Math.min(a.x, b.x) <= c.x &&
     c.x <= Math.max(a.x, b.x) &&
     Math.min(a.y, b.y) <= c.y &&
-    c.y <= Math.max(a.y, b.y);
-  return (
-    (d1 === 0 && on(r, s, p)) ||
-    (d2 === 0 && on(r, s, q)) ||
-    (d3 === 0 && on(p, q, r)) ||
-    (d4 === 0 && on(p, q, s))
+    c.y <= Math.max(a.y, b.y)
   );
 }
 

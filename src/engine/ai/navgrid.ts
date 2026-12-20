@@ -340,13 +340,16 @@ export class NavGrid {
         mask = this.dynScratch ??= new Uint8Array(this.cols * this.rows);
         mask.fill(0);
       }
-      const [c0, r0] = this.cellOf({ x: o.x - rad, y: o.y - rad });
-      const [c1, r1] = this.cellOf({ x: o.x + rad, y: o.y + rad });
-      for (let r = r0; r <= r1; r++)
-        for (let c = c0; c <= c1; c++) {
-          const p = this.center(c, r);
-          if (Math.hypot(p.x - o.x, p.y - o.y) < rad) mask[r * this.cols + c] = 1;
-        }
+      const c0 = this.colOf(o.x - rad);
+      const r0 = this.rowOf(o.y - rad);
+      const c1 = this.colOf(o.x + rad);
+      const r1 = this.rowOf(o.y + rad);
+      const cell = this.cell;
+      for (let r = r0; r <= r1; r++) {
+        const dy = (r + 0.5) * cell - o.y;
+        for (let c = c0; c <= c1; c++)
+          if (Math.hypot((c + 0.5) * cell - o.x, dy) < rad) mask[r * this.cols + c] = 1;
+      }
     }
     return mask;
   }

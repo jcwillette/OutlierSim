@@ -628,6 +628,15 @@ export class Match {
   private updateBreakdowns(): void {
     for (const r of this.robots) {
       if (r.endgameDone) continue;
+      // Nothing to do for most robots most ticks: the checks below are cheap, the announcements rare.
+      if (
+        !r.brokenDown &&
+        !r.mechDown &&
+        (r.breakdownAt === null || r.faults.brokeDownAt !== null || this.time < r.breakdownAt) &&
+        (r.mechFailAt === null || r.faults.mechFailedAt !== null || this.time < r.mechFailAt) &&
+        (r.outages.length === 0 || r.outages[0]!.at > this.time)
+      )
+        continue;
       const name = `${r.alliance === 'blue' ? 'Blue' : 'Red'} ${r.station + 1}`;
       if (r.brokenDown) {
         if (r.breakdownRecoverAt !== null && this.time >= r.breakdownRecoverAt) {
@@ -916,7 +925,7 @@ export class Match {
       r.intakeCooldown = Math.max(0, r.intakeCooldown - dt);
       r.shootCooldown = Math.max(0, r.shootCooldown - dt);
     }
-    for (const [k, v] of this.stationCooldown) this.stationCooldown.set(k, Math.max(0, v - dt));
+    for (const [k, v] of this.stationCooldown) if (v > 0) this.stationCooldown.set(k, Math.max(0, v - dt));
 
     if (enabled) {
       for (const r of this.robots) this.updateMechanisms(r, dt);

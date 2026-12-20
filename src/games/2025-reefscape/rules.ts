@@ -134,9 +134,14 @@ interface AllianceState {
   g421Next: number;
   /** This alliance plays for Coopertition this match (bots only). */
   coop: boolean;
+  /** `rpInReach`'s last answer, for the state `version` and time left it was computed at. */
+  rpCache: { version: number; remaining: number; value: boolean } | null;
 }
 
-const state = (ctx: RulesContext) => ctx.vars.reef as Record<Alliance, AllianceState>;
+/** Both alliances' state plus a counter that advances whenever any of it changes. */
+type ReefState = Record<Alliance, AllianceState> & { version: number };
+
+const state = (ctx: RulesContext) => ctx.vars.reef as ReefState;
 
 /** The HUMAN PLAYER who throws at `a`'s NET, and that NET (rotational symmetry). */
 function thrower(a: Alliance): Vec3 {
@@ -187,12 +192,17 @@ function beyondBarge(ctx: RulesContext, a: Alliance, robots: ReturnType<RulesCon
  * The CORAL an alliance still needs for the CORAL RP (its fullest 3 levels if it plays for, or has,
  * Coopertition, else all 4) fits in `remaining` seconds at `RP_PUSH_RATE`.
  */
-function rpInReach(st: Record<Alliance, AllianceState>, a: Alliance, remaining: number): boolean {
+function rpInReach(st: ReefState, a: Alliance, remaining: number): boolean {
   const s = st[a];
+  // The bots ask once per target per decision: answer from the cache while nothing has changed.
+  const c = s.rpCache;
+  if (c && c.version === st.version && c.remaining === remaining) return c.value;
   const coop = s.coop || (s.processed >= COOP_ALGAE && st[other(a)].processed >= COOP_ALGAE);
   const short = s.levels.map((n) => Math.max(0, CORAL_RP_PER_LEVEL - n)).sort((x, y) => x - y);
   const need = short.slice(0, coop ? CORAL_RP_LEVELS_COOP : 4).reduce((t, n) => t + n, 0);
-  return need <= remaining * RP_PUSH_RATE;
+  const value = need <= remaining * RP_PUSH_RATE;
+  s.rpCache = { version: st.version, remaining, value };
+  return value;
 }
 
 function showStatus(ctx: RulesContext): void {
@@ -219,7 +229,7 @@ function showStatus(ctx: RulesContext): void {
 
 export const rules: GameRules = {
   onInit(ctx) {
-    const st = {} as Record<Alliance, AllianceState>;
+    const st = { version: 0 } as ReefState;
     const agreed = ctx.random() < COOP_AGREED;
     for (const a of ALLIANCES) {
       st[a] = {
@@ -231,6 +241,7 @@ export const rules: GameRules = {
         g421Since: -1,
         g421Next: 0,
         coop: agreed || ctx.random() < COOP_ALONE,
+        rpCache: null,
       };
       for (const k of FACES)
         for (const lvl of BLOCKED_BY_ALGAE(k))
@@ -244,6 +255,7 @@ export const rules: GameRules = {
     const st = state(ctx);
     const base = ev.targetId.replace(/\.(blue|red)$/, '');
     const own = st[ev.alliance];
+    st.version++;
     if (base === 'processor') {
       own.processed++;
       const opp = st[other(ev.alliance)];
