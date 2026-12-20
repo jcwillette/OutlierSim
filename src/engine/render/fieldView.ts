@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { restHeight, type ExpandedGame, type XElement } from '../sim/expand.ts';
 import { eulerToQuat, regionOutline } from '../sim/math.ts';
 import type { Match, Piece, Robot } from '../sim/match.ts';
@@ -39,7 +40,49 @@ function pieceGeometry(shape: PieceShape): THREE.BufferGeometry {
   }
 }
 
-function elementMesh(e: XElement): THREE.Mesh {
+/** All pieces of one type: one draw call (and one shadow pass) however many there are. */
+interface PieceBatch {
+  mesh: THREE.InstancedMesh;
+  /** Each piece's instance index, by piece id. */
+  slot: Map<number, number>;
+}
+// Scratch for the pieces' instance matrices. A hidden piece (scored, held, gone) gets the zero
+// matrix: no pixels and no shadow, and no per-instance visibility to bookkeep.
+const POS = new THREE.Vector3();
+const QUAT = new THREE.Quaternion();
+const UNIT = new THREE.Vector3(1, 1, 1);
+const POSE = new THREE.Matrix4();
+const HIDDEN = new THREE.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+/**
+ * The scene's background, fog, sky light and sun (the sun casts the shadows) for a field `L` by `W`
+ * meters. `warmShaders` (warmup.ts) lights its stand-in scene with this too: the lights are part
+ * of every shader program's cache key.
+ */
+export function lightScene(scene: THREE.Scene, L: number, W: number, shadowMapSize: number): void {
+  scene.background = new THREE.Color(0x14171c);
+  scene.fog = new THREE.Fog(0x14171c, 30, 60);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x404040, 1.6);
+  hemi.position.set(0, 0, 10);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+  sun.position.set(L * 0.3, W * 0.2, 12);
+  sun.target.position.set(L / 2, W / 2, 0);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+  Object.assign(sun.shadow.camera, {
+    left: -L / 1.6,
+    right: L / 1.6,
+    top: W,
+    bottom: -W,
+    near: 1,
+    far: 30,
+  });
+  scene.add(sun, sun.target);
+}
+
+/** A field element's geometry in field coordinates (its pose baked in), non-indexed so it can merge. */
+function elementGeometry(e: XElement): THREE.BufferGeometry {
   let geo: THREE.BufferGeometry;
   switch (e.shape.kind) {
     case 'box':
@@ -54,35 +97,93 @@ function elementMesh(e: XElement): THREE.Mesh {
       geo = new ConvexGeometry(e.shape.vertices.map((v) => new THREE.Vector3(v.x, v.y, v.z)));
       break;
   }
-  const opacity = e.opacity ?? (e.solid === false ? 0.35 : 1);
-  const mat = new THREE.MeshStandardMaterial({
-    color: colorFor(e.color, e.alliance),
-    roughness: 0.6,
-    metalness: 0.1,
-    transparent: opacity < 1,
-    opacity,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(e.position.x, e.position.y, e.position.z);
+  if (geo.index) {
+    const flat = geo.toNonIndexed();
+    geo.dispose();
+    geo = flat;
+  }
+  // Untextured, so no uv (a hull has none; merged geometries need the same attributes).
+  geo.deleteAttribute('uv');
   const r = e.rotation ?? {};
-  mesh.rotation.set(r.roll ?? 0, r.pitch ?? 0, r.yaw ?? 0, 'ZYX');
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
+  const pose = new THREE.Matrix4().compose(
+    new THREE.Vector3(e.position.x, e.position.y, e.position.z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(r.roll ?? 0, r.pitch ?? 0, r.yaw ?? 0, 'ZYX')),
+    new THREE.Vector3(1, 1, 1),
+  );
+  return geo.applyMatrix4(pose);
 }
 
-function outline(
-  region: Region2D,
-  color: THREE.ColorRepresentation,
-  z = 0.004,
-  opacity = 0.9,
-): THREE.LineLoop {
+/**
+ * The static field elements, merged into one mesh per look (color and opacity): the scene draws
+ * (and shadows) a handful of meshes instead of one per element. 2025's field has 72 elements.
+ */
+function elementMeshes(elements: readonly XElement[]): THREE.Mesh[] {
+  const groups = new Map<string, { mat: THREE.MeshStandardMaterial; geos: THREE.BufferGeometry[] }>();
+  for (const e of elements) {
+    const opacity = e.opacity ?? (e.solid === false ? 0.35 : 1);
+    const color = new THREE.Color(colorFor(e.color, e.alliance));
+    const key = `${color.getHex()}:${opacity}`;
+    let g = groups.get(key);
+    if (!g) {
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.6,
+        metalness: 0.1,
+        transparent: opacity < 1,
+        opacity,
+      });
+      groups.set(key, (g = { mat, geos: [] }));
+    }
+    g.geos.push(elementGeometry(e));
+  }
+  const out: THREE.Mesh[] = [];
+  for (const { mat, geos } of groups.values()) {
+    const merged = mergeGeometries(geos);
+    if (!merged) throw new Error('field elements with unlike geometry attributes');
+    for (const g of geos) g.dispose();
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    out.push(mesh);
+  }
+  return out;
+}
+
+/** The segments of a region's outline at height `z`, in pairs, for a `LineSegments`. */
+function outlineSegments(region: Region2D, z: number): THREE.Vector3[] {
   const pts = regionOutline(region).map((p) => new THREE.Vector3(p.x, p.y, z));
-  const line = new THREE.LineLoop(
-    new THREE.BufferGeometry().setFromPoints(pts),
-    new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }),
-  );
-  return line;
+  const segs: THREE.Vector3[] = [];
+  for (let i = 0; i < pts.length; i++) segs.push(pts[i]!, pts[(i + 1) % pts.length]!);
+  return segs;
+}
+
+/**
+ * Collects region outlines and draws all those of one look (color, height, opacity) as a single
+ * `LineSegments`: one draw call for every zone, target footprint and station of a kind.
+ */
+class OutlineBatch {
+  private readonly groups = new Map<
+    string,
+    { color: THREE.Color; z: number; opacity: number; pts: THREE.Vector3[] }
+  >();
+
+  add(region: Region2D, color: THREE.ColorRepresentation, z = 0.004, opacity = 0.9): void {
+    const c = new THREE.Color(color);
+    const key = `${c.getHex()}:${z}:${opacity}`;
+    let g = this.groups.get(key);
+    if (!g) this.groups.set(key, (g = { color: c, z, opacity, pts: [] }));
+    g.pts.push(...outlineSegments(region, z));
+  }
+
+  build(): THREE.LineSegments[] {
+    return [...this.groups.values()].map(
+      (g) =>
+        new THREE.LineSegments(
+          new THREE.BufferGeometry().setFromPoints(g.pts),
+          new THREE.LineBasicMaterial({ color: g.color, transparent: g.opacity < 1, opacity: g.opacity }),
+        ),
+    );
+  }
 }
 
 export function textSprite(text: string, color = '#fff', bg = 'rgba(0,0,0,0.55)', scale = 0.5): THREE.Sprite {
@@ -127,7 +228,8 @@ interface RobotVisual {
 export class FieldView {
   readonly scene = new THREE.Scene();
   private readonly robots = new Map<number, RobotVisual>();
-  private readonly pieces = new Map<number, THREE.Mesh>();
+  /** Every piece of one type is one instance of that type's `InstancedMesh` (`PieceBatch`). */
+  private readonly pieceBatches = new Map<string, PieceBatch>();
   private readonly pieceGeo = new Map<string, THREE.BufferGeometry>();
   private readonly pieceMat = new Map<string, THREE.Material>();
   private readonly endgameZones: THREE.Object3D[] = [];
@@ -142,27 +244,7 @@ export class FieldView {
     opts: { shadowMapSize?: number } = {},
   ) {
     const { length: L, width: W, wallHeight: H } = game.def.field;
-    this.scene.background = new THREE.Color(0x14171c);
-    this.scene.fog = new THREE.Fog(0x14171c, 30, 60);
-
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x404040, 1.6);
-    hemi.position.set(0, 0, 10);
-    this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
-    sun.position.set(L * 0.3, W * 0.2, 12);
-    sun.target.position.set(L / 2, W / 2, 0);
-    sun.castShadow = true;
-    const shadowSize = opts.shadowMapSize ?? 2048;
-    sun.shadow.mapSize.set(shadowSize, shadowSize);
-    Object.assign(sun.shadow.camera, {
-      left: -L / 1.6,
-      right: L / 1.6,
-      top: W,
-      bottom: -W,
-      near: 1,
-      far: 30,
-    });
-    this.scene.add(sun, sun.target);
+    lightScene(this.scene, L, W, opts.shadowMapSize ?? 2048);
 
     // carpet + surroundings
     const carpet = new THREE.Mesh(
@@ -191,19 +273,18 @@ export class FieldView {
     wall(L / 2, W + 0.05, L, 0.1, 0xdddddd);
     wall(-0.05, W / 2, 0.1, W, ALLIANCE_COLOR.blue);
     wall(L + 0.05, W / 2, 0.1, W, ALLIANCE_COLOR.red);
+    const lines = new OutlineBatch();
     // center line
-    this.scene.add(
-      outline({ kind: 'rect', min: { x: L / 2 - 0.025, y: 0 }, max: { x: L / 2 + 0.025, y: W } }, 0xffffff),
-    );
+    lines.add({ kind: 'rect', min: { x: L / 2 - 0.025, y: 0 }, max: { x: L / 2 + 0.025, y: W } }, 0xffffff);
 
-    for (const e of game.elements) this.scene.add(elementMesh(e));
+    for (const m of elementMeshes(game.elements)) this.scene.add(m);
     for (const z of game.zones) {
       if (z.visible === false) continue;
-      this.scene.add(outline(z.region, z.alliance ? ALLIANCE_COLOR[z.alliance] : 0xffffff, 0.003, 0.7));
+      lines.add(z.region, z.alliance ? ALLIANCE_COLOR[z.alliance] : 0xffffff, 0.003, 0.7);
     }
     for (const t of game.targets) {
       const c = t.alliance ? ALLIANCE_COLOR[t.alliance] : 0xffffff;
-      if (t.place) this.scene.add(outline(t.place.zone, c, 0.006, 0.45));
+      if (t.place) lines.add(t.place.zone, c, 0.006, 0.45);
       if (t.aperture) {
         const ap = t.aperture;
         const box = new THREE.LineSegments(
@@ -216,7 +297,7 @@ export class FieldView {
       }
     }
     for (const st of game.stations) {
-      this.scene.add(outline(st.zone, st.alliance ? ALLIANCE_COLOR[st.alliance] : 0xffffff, 0.006, 0.8));
+      lines.add(st.zone, st.alliance ? ALLIANCE_COLOR[st.alliance] : 0xffffff, 0.006, 0.8);
       const type = game.def.pieces.find((p) => p.id === st.pieceTypes[0]);
       if (st.display && type) {
         const mesh = new THREE.Mesh(
@@ -230,13 +311,18 @@ export class FieldView {
         this.stationPieces.push({ key: `${st.id}:${st.alliance ?? 'blue'}`, supply: st.supply ?? 1, mesh });
       }
     }
+    for (const o of lines.build()) this.scene.add(o);
+    // Endgame zones pulse together (see `sync`), so they are their own batch.
+    const endgameLines = new OutlineBatch();
     for (const a of game.endgame) {
       for (const z of a.zones) {
-        const o = outline(z, a.alliance ? ALLIANCE_COLOR[a.alliance] : 0xffffff, 0.008);
-        (o.material as THREE.LineBasicMaterial).color.offsetHSL(0, 0, 0.2);
-        this.endgameZones.push(o);
-        this.scene.add(o);
+        const c = new THREE.Color(a.alliance ? ALLIANCE_COLOR[a.alliance] : 0xffffff).offsetHSL(0, 0, 0.2);
+        endgameLines.add(z, c, 0.008);
       }
+    }
+    for (const o of endgameLines.build()) {
+      this.endgameZones.push(o);
+      this.scene.add(o);
     }
 
     this.playerRing = new THREE.Mesh(
@@ -296,24 +382,56 @@ export class FieldView {
     return v;
   }
 
-  private pieceMesh(p: Piece): THREE.Mesh {
-    let m = this.pieces.get(p.id);
-    if (m) return m;
+  /**
+   * The instanced mesh of `p`'s type and `p`'s slot in it. Pieces are never removed from a match
+   * (a scored one is hidden with a zero matrix), so slots are handed out once, in order of first
+   * sight; a batch that fills up is rebuilt at twice the size (2025's human players spawn pieces).
+   */
+  private pieceSlot(p: Piece): [THREE.InstancedMesh, number] {
     const t = p.type;
-    let geo = this.pieceGeo.get(t.id);
-    if (!geo) {
-      geo = pieceGeometry(t.shape);
-      this.pieceGeo.set(t.id, geo);
+    let b = this.pieceBatches.get(t.id);
+    if (!b) {
+      let geo = this.pieceGeo.get(t.id);
+      if (!geo) {
+        geo = pieceGeometry(t.shape);
+        this.pieceGeo.set(t.id, geo);
+      }
+      let mat = this.pieceMat.get(t.id);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.5 });
+        this.pieceMat.set(t.id, mat);
+      }
+      b = { mesh: this.instancedPieces(geo, mat, 64), slot: new Map() };
+      this.pieceBatches.set(t.id, b);
     }
-    let mat = this.pieceMat.get(t.id);
-    if (!mat) {
-      mat = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.5 });
-      this.pieceMat.set(t.id, mat);
+    let i = b.slot.get(p.id);
+    if (i === undefined) {
+      i = b.slot.size;
+      b.slot.set(p.id, i);
+      if (i >= b.mesh.instanceMatrix.count) {
+        const grown = this.instancedPieces(b.mesh.geometry, b.mesh.material, 2 * b.mesh.instanceMatrix.count);
+        (grown.instanceMatrix.array as Float32Array).set(b.mesh.instanceMatrix.array as Float32Array);
+        this.scene.remove(b.mesh);
+        b.mesh.dispose();
+        b.mesh = grown;
+      }
+      b.mesh.count = i + 1;
     }
-    m = new THREE.Mesh(geo, mat);
+    return [b.mesh, i];
+  }
+
+  private instancedPieces(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material | THREE.Material[],
+    capacity: number,
+  ): THREE.InstancedMesh {
+    const m = new THREE.InstancedMesh(geo, mat, capacity);
+    m.count = 0;
     m.castShadow = true;
+    // Its bounds would be the geometry's at the origin; the pieces are all over the field.
+    m.frustumCulled = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(m);
-    this.pieces.set(p.id, m);
     return m;
   }
 
@@ -419,34 +537,38 @@ export class FieldView {
     }
     const stacked = new Map<string, number>();
     for (const p of match.pieces) {
-      const m = this.pieceMesh(p);
+      const [mesh, i] = this.pieceSlot(p);
       if (p.status === 'scored' && p.scoredIn) {
         const target = match.targets.get(p.scoredIn)?.target;
         const at = target?.display;
-        m.visible = !!at;
         if (at && target) {
           const n = stacked.get(p.scoredIn) ?? 0;
           stacked.set(p.scoredIn, n + 1);
           const step = target.displayStep ?? { x: 0, y: 0, z: 2 * restHeight(p.type.shape) };
-          m.position.set(at.x + n * step.x, at.y + n * step.y, at.z + n * step.z);
+          POS.set(at.x + n * step.x, at.y + n * step.y, at.z + n * step.z);
           if (target.displayRotation) {
             const q = eulerToQuat(target.displayRotation);
-            m.quaternion.set(q.x, q.y, q.z, q.w);
-          } else m.quaternion.identity();
-        }
+            QUAT.set(q.x, q.y, q.z, q.w);
+          } else QUAT.identity();
+          mesh.setMatrixAt(i, POSE.compose(POS, QUAT, UNIT));
+        } else mesh.setMatrixAt(i, HIDDEN);
         continue;
       }
-      m.visible = p.status === 'field';
-      if (!m.visible) continue;
+      if (p.status !== 'field') {
+        mesh.setMatrixAt(i, HIDDEN);
+        continue;
+      }
       const t = p.position;
       const q = match.physics.quat(p.body.rotation());
-      m.position.set(t.x, t.y, t.z);
-      m.quaternion.set(q.x, q.y, q.z, q.w);
+      POS.set(t.x, t.y, t.z);
+      QUAT.set(q.x, q.y, q.z, q.w);
+      mesh.setMatrixAt(i, POSE.compose(POS, QUAT, UNIT));
     }
+    for (const b of this.pieceBatches.values()) b.mesh.instanceMatrix.needsUpdate = true;
     for (const sp of this.stationPieces) sp.mesh.visible = (match.stationUsed.get(sp.key) ?? 0) < sp.supply;
     const pulse = match.isEndgame ? 0.6 + 0.4 * Math.sin(match.time * 6) : 0.35;
     for (const o of this.endgameZones) {
-      const mat = (o as THREE.LineLoop).material as THREE.LineBasicMaterial;
+      const mat = (o as THREE.LineSegments).material as THREE.LineBasicMaterial;
       mat.transparent = true;
       mat.opacity = pulse;
     }

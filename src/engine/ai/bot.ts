@@ -351,6 +351,8 @@ export class BotBrain implements RobotController {
   /** Target / station ids this bot recently got stuck going to, until a match time. */
   private readonly spotBlacklist = new Map<string, number>();
   private readonly refillCache = new Map<string, number>();
+  /** Each usable target's constant parts for `scoreTrip`, built on first use within one `decide`. */
+  private tripTable: TripRow[] | null = null;
   /** Opponent id -> match time before which this bot won't defend it again. */
   private readonly harassCooldown = new Map<number, number>();
   /** Where this defender waits for carriers (`guardPost`), worked out once for teleop and once for the endgame. */
@@ -596,27 +598,56 @@ export class BotBrain implements RobotController {
     return (Math.hypot(b.x - a.x, b.y - a.y) * 1.25) / (r.archetype.drive.maxSpeed * this.skill.speed) + 0.3;
   }
 
+  /**
+   * The parts of `scoreTrip` that don't depend on where the trip starts or what it carries: every
+   * target this robot could score in now, with its value and action times. Nothing in the match
+   * changes while a bot decides, so one table serves every piece the decision weighs.
+   */
+  private buildTripTable(m: Match, r: Robot): TripRow[] {
+    const per = this.period(m);
+    const sh = r.archetype.shooter;
+    const rows: TripRow[] = [];
+    for (const t of m.game.targets) {
+      if (!this.usableTarget(m, r, t)) continue;
+      const pts = (t.points[per] + m.botValue(r.alliance, t.id)) * this.weight(m, t);
+      const placeSec = t.place ? r.placeTime(t) : null;
+      rows.push({
+        t,
+        pts,
+        placeSec,
+        alignSec: placeSec !== null ? m.alignSec(r, t) : 0,
+        placeAt: placeSec !== null ? regionCenter(t.place!.zone) : null,
+        spots: t.aperture && sh && shooterMayAim(sh, t) ? shotSpots(m, r, t) : null,
+      });
+    }
+    return rows;
+  }
+
   /** Best-rate way to score one piece of `type` starting from `from`: points and time (travel + action). */
   private scoreTrip(m: Match, r: Robot, from: Vec2, type: string): { pts: number; time: number } | null {
-    const per = this.period(m);
+    const rows = (this.tripTable ??= this.buildTripTable(m, r));
+    const sh = r.archetype.shooter;
     let best: { pts: number; time: number } | null = null;
     let bestRate = 0;
-    const consider = (pts: number, time: number) => {
-      if (pts > 0 && pts / time > bestRate) {
-        bestRate = pts / time;
-        best = { pts, time };
+    for (const row of rows) {
+      if (!row.t.accepts.includes(type)) continue;
+      const pts = row.pts;
+      if (row.placeSec !== null) {
+        const time = this.travelBetween(r, from, row.placeAt!) + row.placeSec + row.alignSec;
+        if (pts > 0 && pts / time > bestRate) {
+          bestRate = pts / time;
+          best = { pts, time };
+        }
       }
-    };
-    for (const t of m.game.targets) {
-      if (!t.accepts.includes(type) || !this.usableTarget(m, r, t)) continue;
-      const pts = (t.points[per] + m.botValue(r.alliance, t.id)) * this.weight(m, t);
-      const placeTime = t.place ? r.placeTime(t) : null;
-      if (t.place && placeTime !== null)
-        consider(pts, this.travelBetween(r, from, regionCenter(t.place.zone)) + placeTime + m.alignSec(r, t));
-      const sh = r.archetype.shooter;
-      if (t.aperture && sh?.pieceTypes.includes(type) && shooterMayAim(sh, t)) {
-        const spot = shotSpots(m, r, t).nearest(from);
-        if (spot) consider(pts, this.travelBetween(r, from, spot) + sh.reloadSec + 0.4);
+      if (row.spots !== null && sh!.pieceTypes.includes(type)) {
+        const spot = row.spots.nearest(from);
+        if (spot) {
+          const time = this.travelBetween(r, from, spot) + sh!.reloadSec + 0.4;
+          if (pts > 0 && pts / time > bestRate) {
+            bestRate = pts / time;
+            best = { pts, time };
+          }
+        }
       }
     }
     return best;
@@ -1138,6 +1169,15 @@ export class BotBrain implements RobotController {
   }
 
   private decide(m: Match, r: Robot): void {
+    this.tripTable = null; // (re)built on first use, dropped again below: it holds for one decision
+    try {
+      this.decideNow(m, r);
+    } finally {
+      this.tripTable = null;
+    }
+  }
+
+  private decideNow(m: Match, r: Robot): void {
     if (r.mechDown) {
       // Can drive but not score: endgame if it's time, else play defense, else wait in endgame position.
       this.adopt(
@@ -1792,6 +1832,20 @@ export class BotBrain implements RobotController {
     if (Math.hypot(s.vx, s.vy) < 0.2) return 0;
     return this.faceCmd(m, r, Math.atan2(s.vy, s.vx)) * 0.6;
   }
+}
+
+/** One row of `BotBrain.tripTable`. */
+interface TripRow {
+  t: XTarget;
+  /** Points per piece to the bots (`points` + `botValue`, by the target weight). */
+  pts: number;
+  /** Mechanism time to place here (null: this robot can't), and the drive team's line-up for it. */
+  placeSec: number | null;
+  alignSec: number;
+  /** Where the robot stands to place. */
+  placeAt: Vec2 | null;
+  /** Shot spots, when this robot's shooter may aim at the target. */
+  spots: PointIndex | null;
 }
 
 function samePlan(a: Plan, b: Plan): boolean {

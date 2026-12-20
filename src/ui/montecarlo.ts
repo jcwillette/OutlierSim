@@ -68,6 +68,25 @@ export function runMatchup(def: GameDefinition, spec: MonteCarloSpec, seed: numb
   };
 }
 
+/**
+ * Play the first `seconds` of one match-up and throw it away: warms a fresh worker's JIT (its first
+ * full match otherwise takes two to three times as long as the next) without holding it for a whole
+ * match when a run starts right away. Changes no result: each match is its own world.
+ */
+export function warmUp(def: GameDefinition, spec: MonteCarloSpec, seconds = 40): void {
+  const lineup = resolveLineup(def, spec.lineup, null, dealRng(0));
+  const m = new Match(def, { seed: 0, archetypes: lineup.archetypes, breakdowns: spec.breakdowns });
+  attachBots(m, {
+    partners: spec.difficulty.blue,
+    opponents: spec.difficulty.red,
+    playerId: null,
+    roles: lineup.roles,
+    strategies: lineup.strategies,
+  });
+  m.start();
+  while (!m.isOver && m.time < seconds) m.step();
+}
+
 /** 95 % Wilson score interval for k successes in n trials. */
 export function wilson(k: number, n: number, z = 1.96): [number, number] {
   if (n === 0) return [0, 1];
@@ -76,6 +95,27 @@ export function wilson(k: number, n: number, z = 1.96): [number, number] {
   const center = (p + z2 / (2 * n)) / (1 + z2 / n);
   const half = (z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / (1 + z2 / n);
   return [Math.max(0, center - half), Math.min(1, center + half)];
+}
+
+/** Half-width of the 95 % interval on the blue win rate, in win-rate units (0.03 = ±3 points). */
+export function winHalfWidth(samples: MatchupSample[]): number {
+  let wins = 0;
+  for (const s of samples) if (s.winner === 'blue') wins++;
+  const [lo, hi] = wilson(wins, samples.length);
+  return (hi - lo) / 2;
+}
+
+/** Adaptive runs stop once the win chance is known to this (±3 points)... */
+export const MC_PRECISION = 0.03;
+/** ...but never before this many match-ups (the interval is unreliable on a handful). */
+export const MC_ADAPTIVE_MIN = 50;
+
+/**
+ * The stop rule of an adaptive run. A lopsided match-up gets there fast (90 % needs ~380
+ * match-ups, 97 % ~130), an even one takes ~1 050: the cap decides.
+ */
+export function preciseEnough(samples: MatchupSample[], halfWidth = MC_PRECISION): boolean {
+  return samples.length >= MC_ADAPTIVE_MIN && winHalfWidth(samples) <= halfWidth;
 }
 
 export interface ScoreStats {

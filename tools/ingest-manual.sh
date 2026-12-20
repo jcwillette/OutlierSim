@@ -39,17 +39,14 @@ fi
 pages=$(pdfinfo "$pdf" | awk '/^Pages:/ {print $2}')
 echo "Manual: $pdf ($pages pages) -> $out"
 
+# One extraction, split into pages at the form feeds pdftotext puts between them (the same text
+# as one call per page, in a hundredth of the time).
 pdftotext -layout "$pdf" "$out/manual.txt"
-for ((i = 1; i <= pages; i++)); do
-  pdftotext -layout -f "$i" -l "$i" "$pdf" "$out/pages/$(printf 'p%03d' "$i").txt"
-done
+awk -v dir="$out/pages" 'BEGIN { RS = "\f"; ORS = "" } { f = sprintf("%s/p%03d.txt", dir, NR); printf "%s\f", $0 > f; close(f) }' "$out/manual.txt"
 
 # Section headings like "6.4.2 SPEAKER" or "7 Game Rules" with their page.
-: > "$out/headings.txt"
-for f in "$out"/pages/p*.txt; do
-  p=$(basename "$f" .txt)
-  grep -E '^\s{0,4}[0-9]+(\.[0-9]+){0,3}\s+[A-Z][A-Za-z0-9 ,&/()-]{2,60}$' "$f" | sed "s/^ */$p  /" >> "$out/headings.txt" || true
-done
+grep -HE '^\s{0,4}[0-9]+(\.[0-9]+){0,3}\s+[A-Z][A-Za-z0-9 ,&/()-]{2,60}$' "$out"/pages/p*.txt |
+  sed -E 's#^.*/(p[0-9]+)\.txt: *#\1  #' > "$out/headings.txt" || true
 
 # Rule index: each rule number (G207, R104, H309...) with its page and the start of its text, so
 # the protected-zone, pinning and contact rules can be found and quoted fast.
@@ -59,10 +56,9 @@ done
   echo "Each rule's first line and page. Quote the full text from pages/p###.txt: the exact wording"
   echo "decides the model (\"any part of\", \"regardless of who initiates\", pin release distance)."
   echo
-  for f in "$out"/pages/p*.txt; do
-    p=$(basename "$f" .txt)
-    grep -E '^\s{0,6}[GHRSET][0-9]{3}\b' "$f" | sed -E 's/^\s+//; s/\s{2,}/ /g' | cut -c1-160 | sed "s/^/- $p: /" || true
-  done
+  grep -HE '^\s{0,6}[GHRSET][0-9]{3}\b' "$out"/pages/p*.txt |
+    sed -E 's#^.*/(p[0-9]+)\.txt:#\1\t#' |
+    LC_ALL=C awk -F '\t' '{ l = $2; sub(/^[ \t]+/, "", l); gsub(/[ \t][ \t]+/, " ", l); print "- " $1 ": " substr(l, 1, 160) }' || true
 } > "$out/rules.md"
 
 # Provenance: the exact file this build used (FIRST replaces the file behind the manual URL with
@@ -80,10 +76,9 @@ topic() {
   echo
   echo '`'"$re"'`'
   echo
-  for f in "$out"/pages/p*.txt; do
-    c=$(grep -ciE "$re" "$f" || true)
-    if [[ "$c" -gt 0 ]]; then echo "$c $(basename "$f" .txt)"; fi
-  done | sort -rn | head -12 | awk '{printf "- %s (%s hits)\n", $2, $1}'
+  # One grep over every page: "path:count" lines, the pages with hits, most first.
+  grep -ciE "$re" "$out"/pages/p*.txt | sed -E 's#^.*/(p[0-9]+)\.txt:([0-9]+)$#\2 \1#' | awk '$1 > 0' |
+    sort -rn | head -12 | awk '{printf "- %s (%s hits)\n", $2, $1}' || true
   echo
 }
 {
@@ -132,8 +127,8 @@ fi
   fi
 } | sort -un | while read -r n; do
   f=$(printf "p%03d" "$n")
-  [[ -f "$out/hi/$f.png" ]] || pdftoppm -r 110 -png -f "$n" -l "$n" -singlefile "$pdf" "$out/hi/$f"
-done
+  [[ -f "$out/hi/$f.png" ]] || echo "$n $f"
+done | xargs -P "$(nproc 2>/dev/null || echo 4)" -L 1 sh -c 'pdftoppm -r 110 -png -f "$2" -l "$2" -singlefile "$0" "$1/$3"' "$pdf" "$out/hi"
 
 echo "Done."
 echo "  text:     $out/manual.txt  (per page: $out/pages/)"

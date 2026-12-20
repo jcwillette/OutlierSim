@@ -19,8 +19,7 @@
  * validation or the audit found errors.
  */
 import { writeFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
-import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { isMainThread } from 'node:worker_threads';
 import { auditDefinition } from '../src/engine/ai/audit.ts';
 import { attachBots, type Difficulty } from '../src/engine/ai/bot.ts';
 import {
@@ -32,6 +31,7 @@ import {
 } from '../src/engine/sim/index.ts';
 import type { AllianceStrategy, GameDefinition, RobotRole } from '../src/engine/sim/types.ts';
 import { GAMES, findGame } from '../src/games/index.ts';
+import { defaultWorkers, runInWorkers, serveJobs } from './pool.ts';
 
 interface Lineup {
   id: string;
@@ -176,8 +176,7 @@ export function endgameCounts(
   return out;
 }
 
-async function runJob(job: Job): Promise<Sample[]> {
-  await initPhysics();
+function runJob(job: Job): Sample[] {
   const def = findGame(job.gameId)!;
   const out: Sample[] = [];
   for (const seed of job.seeds) {
@@ -209,10 +208,7 @@ async function runJob(job: Job): Promise<Sample[]> {
 /** Set in `workerData` by `main`, so only this tool's own workers run jobs (not test runners). */
 const WORKER_MARK = 'outliersim-plausibility';
 
-if (!isMainThread && (workerData as { mark?: string } | null)?.mark === WORKER_MARK) {
-  const { job } = workerData as { job: Job };
-  void runJob(job).then((samples) => parentPort!.postMessage(samples));
-}
+serveJobs<Job, Sample[]>(WORKER_MARK, runJob, initPhysics);
 
 // ------------------------------------------------------------------ report
 
@@ -471,7 +467,7 @@ async function main() {
   const difficulties = (arg('difficulties')?.split(',') ?? DIFFICULTIES) as Difficulty[];
   const which = arg('lineups');
   const lineups = lineupsFor(def, which && which !== 'all' ? which.split(',') : undefined);
-  const workers = Math.max(1, Number(arg('workers') ?? Math.min(16, availableParallelism())));
+  const workers = Math.max(1, Number(arg('workers') ?? defaultWorkers()));
   const againstId = arg('against');
   const against = againstId ? lineupsFor(def, [againstId])[0] : undefined;
 
@@ -514,27 +510,12 @@ async function main() {
         });
     }
   const t0 = performance.now();
-  const samples: Sample[] = [];
-  let next = 0;
-  let done = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(workers, jobs.length) }, async () => {
-      while (next < jobs.length) {
-        const job = jobs[next++]!;
-        const got = await new Promise<Sample[]>((resolve, reject) => {
-          const w = new Worker(new URL(import.meta.url), { workerData: { mark: WORKER_MARK, job } });
-          w.once('message', (m: Sample[]) => {
-            resolve(m);
-            void w.terminate();
-          });
-          w.once('error', reject);
-        });
-        samples.push(...got);
-        done += job.seeds.length;
-        process.stderr.write(`\r${done} / ${lineups.length * difficulties.length * matches} matches`);
-      }
-    }),
-  );
+  const got = await runInWorkers<Job, Sample[]>(new URL(import.meta.url), WORKER_MARK, jobs, {
+    workers,
+    size: (job) => job.seeds.length,
+    progress: (done, total) => process.stderr.write(`\r${done} / ${total} matches`),
+  });
+  const samples = got.flat();
   process.stderr.write(`\r${samples.length} matches in ${((performance.now() - t0) / 1000).toFixed(0)} s\n`);
   samples.sort(
     (a, b) => a.lineup.localeCompare(b.lineup) || a.difficulty.localeCompare(b.difficulty) || a.seed - b.seed,

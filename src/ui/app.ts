@@ -11,6 +11,7 @@ import {
   type ButtonEvent,
 } from '../engine/input/input.ts';
 import { Match, initPhysics, type MatchResult, type Robot } from '../engine/sim/match.ts';
+import { warmShaders } from '../engine/render/warmup.ts';
 import type { Alliance, GameDefinition } from '../engine/sim/types.ts';
 import { GAMES } from '../games/index.ts';
 import {
@@ -35,15 +36,18 @@ import {
   type LineupChoice,
 } from './lineup.ts';
 import {
+  MC_PRECISION,
   dealRng,
   pickReplays,
+  preciseEnough,
   specKey,
   summarize,
+  winHalfWidth,
   type MatchupSample,
   type MonteCarloSpec,
   type MonteCarloSummary,
 } from './montecarlo.ts';
-import { MonteCarloRun } from './montecarloPool.ts';
+import { MonteCarloPool, MonteCarloRun, defaultThreads } from './montecarloPool.ts';
 
 const DIFFICULTIES: ReadonlyArray<readonly [Difficulty, string]> = [
   ['easy', 'Easy'],
@@ -113,11 +117,18 @@ export interface Setup {
   breakdowns: 'off' | 'bots' | 'all';
   /** Robot-type and human-player-station overrides, per game id. */
   tuning: Record<string, GameTuning>;
-  /** Spectator mode: how many match-ups a win-probability (Monte Carlo) run plays. */
-  mcMatches: number;
+  /**
+   * Spectator mode: how many match-ups a win-probability (Monte Carlo) run plays, or 'auto' to
+   * stop once the win chance is known to ±`MC_PRECISION` (at most `MC_AUTO_CAP`).
+   */
+  mcMatches: number | 'auto';
 }
 
 export const MC_MATCH_COUNTS = [100, 250, 500, 1000, 2500] as const;
+/** The most match-ups an adaptive ('auto') run plays. */
+export const MC_AUTO_CAP = 2500;
+/** Match-ups "Add more" plays after an adaptive run. */
+const MC_MORE_DEFAULT = 500;
 
 const STORE_KEY = 'outliersim.setup.v1';
 function loadSetup(): Partial<Setup> {
@@ -154,13 +165,16 @@ export class App {
   /** The latest win-probability run (kept after it ends so its results can be revisited). */
   private mc: MonteCarloRun | null = null;
   private mcView: MonteCarloView | null = null;
+  /** Win-probability workers, kept warm between runs; disposed when a match starts. */
+  private readonly mcPool: MonteCarloPool | null =
+    typeof Worker === 'undefined' ? null : new MonteCarloPool();
 
   constructor(root: HTMLElement) {
     this.root = root;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, TOUCH ? 1.25 : 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap was removed in r186 (it fell back to this)
     this.renderer.domElement.className = 'view';
     root.append(this.renderer.domElement);
     this.uiLayer = h('div', { class: 'ui' });
@@ -203,9 +217,11 @@ export class App {
       lineups: saved.lineups ?? {},
       tuning: saved.tuning ?? {},
       breakdowns: saved.breakdowns ?? 'bots',
-      mcMatches: MC_MATCH_COUNTS.includes(saved.mcMatches as (typeof MC_MATCH_COUNTS)[number])
-        ? saved.mcMatches!
-        : 1000,
+      mcMatches:
+        saved.mcMatches === 'auto' ||
+        MC_MATCH_COUNTS.includes(saved.mcMatches as (typeof MC_MATCH_COUNTS)[number])
+          ? saved.mcMatches!
+          : 'auto',
     };
 
     this.input.on((e) => this.session?.onButton(e));
@@ -219,6 +235,12 @@ export class App {
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
+    // Compile the match's shaders while the menu is open (a ~0.5 s hitch at the first frame otherwise).
+    const warm = () => {
+      if (!this.session) warmShaders(this.renderer);
+    };
+    if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 2000 });
+    else setTimeout(warm, 500);
   }
 
   private games(): GameDefinition[] {
@@ -749,6 +771,7 @@ export class App {
   async start(replaySeed?: number): Promise<void> {
     saveSetup(this.setup);
     this.mc?.stop();
+    this.mcPool?.dispose();
     await initPhysics();
     const base = this.games().find((g) => g.id === this.setup.gameId)!;
     const def = applyTuning(base, this.setup.tuning[base.id]);
@@ -772,9 +795,17 @@ export class App {
   }
 
   private monteCarloSection(def: GameDefinition): HTMLElement {
-    const counts = MC_MATCH_COUNTS.map((n) => [String(n), n.toLocaleString()] as const);
+    const counts: ReadonlyArray<readonly [string, string]> = [
+      [
+        'auto',
+        `Until the win chance is known to ±${Math.round(MC_PRECISION * 100)} points (at most ${MC_AUTO_CAP.toLocaleString()})`,
+      ],
+      ...MC_MATCH_COUNTS.map((n) => [String(n), n.toLocaleString()] as const),
+    ];
     const last = this.mc && specKey(this.mc.spec) === specKey(this.mcSpec(def)) ? this.mc : null;
     const lastSummary = last && last.samples.length ? summarize(last.samples) : null;
+    // Start a few simulators loading and warming up now, so the first result doesn't wait for them.
+    this.mcPool?.warm(Math.min(4, this.mcThreads()), this.mcSpec(def));
     return h(
       'div',
       {},
@@ -791,19 +822,19 @@ export class App {
         { class: 'row' },
         Object.assign(
           this.selectField('Match-ups', String(this.setup.mcMatches), counts, (v) => {
-            this.setup.mcMatches = Number(v);
+            this.setup.mcMatches = v === 'auto' ? 'auto' : Number(v);
           }),
           { className: 'field mc-count' },
         ),
         h(
           'button',
-          { class: 'mc-run', onclick: () => this.showMonteCarlo(true), style: 'align-self:flex-end' },
+          { class: 'mc-run', onclick: () => this.showMonteCarlo('fresh'), style: 'align-self:flex-end' },
           'Simulate match-ups',
         ),
         lastSummary
           ? h(
               'button',
-              { onclick: () => this.showMonteCarlo(false), style: 'align-self:flex-end' },
+              { onclick: () => this.showMonteCarlo('last'), style: 'align-self:flex-end' },
               `Last run: Blue ${pct0(lastSummary.blue.winRate)} · Red ${pct0(lastSummary.red.winRate)}`,
             )
           : null,
@@ -811,13 +842,23 @@ export class App {
     );
   }
 
-  /** Win-probability screen. `fresh` starts a new run of the menu's setup; otherwise shows the last one. */
-  showMonteCarlo(fresh: boolean): void {
+  /** Worker count: every core up to 16, or the dev override `?threads=N` (1-32) for measuring. */
+  private mcThreads(): number {
+    const asked = Number(new URLSearchParams(location.search).get('threads'));
+    return asked >= 1 ? Math.min(32, Math.floor(asked)) : defaultThreads(navigator.hardwareConcurrency || 4);
+  }
+
+  /**
+   * Win-probability screen. 'fresh' starts a new run of the menu's setup, 'more' extends the last
+   * run with more match-ups (same setup, new seeds, its samples kept), 'last' shows the last one.
+   */
+  showMonteCarlo(mode: 'fresh' | 'more' | 'last'): void {
     const base = this.games().find((g) => g.id === this.setup.gameId)!;
     const spec = this.mcSpec(base);
     saveSetup(this.setup);
-    if (fresh || !this.mc) {
-      this.mc?.stop();
+    const prev = this.mc;
+    if (mode === 'fresh' || mode === 'more' || !prev) {
+      prev?.stop();
       const def = applyTuning(base, spec.tuning);
       let pending = false;
       // Redraw only while this run's screen is the one showing, at most once per frame.
@@ -825,14 +866,17 @@ export class App {
         const v = this.mcView;
         if (v && v.run === r && this.uiLayer.contains(v.root)) v.update();
       };
-      // ?threads=N (dev): worker count override (1-32), for measuring throughput.
-      const asked = Number(new URLSearchParams(location.search).get('threads'));
-      const threads = asked >= 1 ? Math.min(32, Math.floor(asked)) : undefined;
-      this.mc = new MonteCarloRun(spec, {
-        total: this.setup.mcMatches,
-        baseSeed: (Math.random() * 2 ** 30) | 0,
+      const asked = this.setup.mcMatches;
+      const more = mode === 'more' && prev && specKey(prev.spec) === specKey(spec) ? prev : null;
+      const extra = asked === 'auto' ? MC_MORE_DEFAULT : asked;
+      this.mc = new MonteCarloRun(more ? more.spec : spec, {
+        total: more ? more.samples.length + extra : asked === 'auto' ? MC_AUTO_CAP : asked,
+        baseSeed: more ? more.nextSeed : (Math.random() * 2 ** 30) | 0,
         def,
-        ...(threads ? { threads } : {}),
+        threads: this.mcThreads(),
+        ...(this.mcPool ? { pool: this.mcPool } : {}),
+        ...(more ? { prior: more.samples } : {}),
+        ...(!more && asked === 'auto' ? { until: preciseEnough } : {}),
         onUpdate: (r) => {
           if (r.state !== 'running') return redraw(r);
           if (pending) return;
@@ -844,10 +888,12 @@ export class App {
         },
       });
     }
-    const run = this.mc;
+    const run = this.mc!;
     const view = new MonteCarloView(base, run, {
       stop: () => run.stop(),
-      again: () => this.showMonteCarlo(true),
+      again: () => this.showMonteCarlo('fresh'),
+      more: () => this.showMonteCarlo('more'),
+      moreCount: this.setup.mcMatches === 'auto' ? MC_MORE_DEFAULT : this.setup.mcMatches,
       watch: (seed) => void this.start(seed),
       back: () => this.showMenu(),
     });
@@ -930,7 +976,7 @@ export class App {
         { class: 'row end' },
         h('button', { onclick: () => this.showMenu() }, 'Change setup'),
         playerId === null && this.mc?.samples.length
-          ? h('button', { onclick: () => this.showMonteCarlo(false) }, 'Back to win probability')
+          ? h('button', { onclick: () => this.showMonteCarlo('last') }, 'Back to win probability')
           : null,
         h(
           'button',
@@ -1013,6 +1059,8 @@ class MonteCarloView {
     private readonly actions: {
       stop: () => void;
       again: () => void;
+      more: () => void;
+      moreCount: number;
       watch: (seed: number) => void;
       back: () => void;
     },
@@ -1031,7 +1079,10 @@ class MonteCarloView {
       h(
         'p',
         { class: 'sub' },
-        `${def.year > 0 ? def.year + ' ' : ''}${def.name} · ${run.total.toLocaleString()} bot-vs-bot match-ups · ` +
+        `${def.year > 0 ? def.year + ' ' : ''}${def.name} · ` +
+          (run.adaptive
+            ? `bot-vs-bot match-ups until the win chance is known to ±${Math.round(MC_PRECISION * 100)} points · `
+            : `${run.total.toLocaleString()} bot-vs-bot match-ups · `) +
           `breakdowns ${run.spec.breakdowns ? 'on' : 'off'}`,
       ),
       h('div', { class: 'mc-sides' }, side('blue'), side('red')),
@@ -1051,15 +1102,24 @@ class MonteCarloView {
     const run = this.run;
     const n = run.samples.length;
     const s = n ? summarize(run.samples) : null;
-    // Progress line
+    // Progress line. An adaptive run's bar is how close the interval is to its target: it needs
+    // about (now / target)² times the match-ups so far.
+    const half = run.adaptive && n ? winHalfWidth(run.samples) : null;
+    const pts = (w: number) => `±${(100 * w).toFixed(1)} points`;
+    const fraction = half !== null ? Math.min(1, (MC_PRECISION / half) ** 2) : n / run.total;
+    const where = run.adaptive
+      ? `${n.toLocaleString()} match-ups${half !== null ? ` · ${pts(half)} so far` : ''}`
+      : `${n.toLocaleString()} of ${run.total.toLocaleString()} match-ups`;
+    const added = run.played < n ? ` (${run.played.toLocaleString()} new)` : '';
     const status =
       run.state === 'running'
-        ? `${n.toLocaleString()} of ${run.total.toLocaleString()} match-ups · ${run.inline ? 'main thread' : `${run.threads} workers`} · ` +
+        ? `${where} · ${run.inline ? 'main thread' : `${run.threads} workers`} · ` +
           `${fmtTime(run.elapsedSec)} elapsed${run.etaSec !== null ? ` · about ${fmtTime(run.etaSec)} left` : ''}`
         : run.state === 'done'
-          ? `Finished ${n.toLocaleString()} match-ups in ${fmtTime(run.elapsedSec)}`
+          ? `Finished ${n.toLocaleString()} match-ups${added} in ${fmtTime(run.elapsedSec)}` +
+            (half !== null ? ` · ${pts(half)}` : '')
           : run.state === 'stopped'
-            ? `Stopped after ${n.toLocaleString()} of ${run.total.toLocaleString()} match-ups`
+            ? `Stopped after ${where}`
             : `Error: ${run.error}`;
     this.progress.replaceChildren(
       h(
@@ -1068,10 +1128,10 @@ class MonteCarloView {
           class: 'mc-bar',
           role: 'progressbar',
           'aria-valuemin': 0,
-          'aria-valuemax': run.total,
-          'aria-valuenow': n,
+          'aria-valuemax': 1000,
+          'aria-valuenow': Math.round(1000 * fraction),
         },
-        h('div', { style: `width:${(100 * n) / run.total}%` }),
+        h('div', { style: `width:${100 * fraction}%` }),
       ),
       h('div', { class: `mc-status${run.state === 'error' ? ' err' : ''}` }, status),
     );
@@ -1104,6 +1164,16 @@ class MonteCarloView {
         run.state === 'running'
           ? h('button', { class: 'primary', onclick: this.actions.stop }, 'Stop')
           : h('button', { class: 'primary', onclick: this.actions.again }, 'Run again'),
+        run.state === 'running' || run.state === 'error'
+          ? null
+          : h(
+              'button',
+              {
+                onclick: this.actions.more,
+                title: 'Play more match-ups of this exact setup and add them to these results',
+              },
+              `Add ${this.actions.moreCount.toLocaleString()} more`,
+            ),
       ].filter((x): x is HTMLButtonElement => !!x),
     );
   }

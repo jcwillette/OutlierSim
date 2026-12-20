@@ -47,18 +47,32 @@ function gapWith(a: Robot, b: Robot, ca: number, sa: number, cb: number, sb: num
   const aw = a.archetype.frame.width / 2;
   const bl = b.archetype.frame.length / 2;
   const bw = b.archetype.frame.width / 2;
-  let gap = -Infinity;
-  for (const [nx, ny] of [
-    [ca, sa],
-    [-sa, ca],
-    [cb, sb],
-    [-sb, cb],
-  ] as const) {
-    const ra = al * Math.abs(ca * nx + sa * ny) + aw * Math.abs(-sa * nx + ca * ny);
-    const rb = bl * Math.abs(cb * nx + sb * ny) + bw * Math.abs(-sb * nx + cb * ny);
-    gap = Math.max(gap, Math.abs(dx * nx + dy * ny) - ra - rb);
-  }
+  // The four side normals (a's, then b's), unrolled: no allocation per pair per tick.
+  let gap = axisGap(dx, dy, ca, sa, al, aw, bl, bw, ca, sa, cb, sb);
+  gap = Math.max(gap, axisGap(dx, dy, -sa, ca, al, aw, bl, bw, ca, sa, cb, sb));
+  gap = Math.max(gap, axisGap(dx, dy, cb, sb, al, aw, bl, bw, ca, sa, cb, sb));
+  gap = Math.max(gap, axisGap(dx, dy, -sb, cb, al, aw, bl, bw, ca, sa, cb, sb));
   return gap;
+}
+
+/** Separation of the two boxes along the axis (nx, ny). */
+function axisGap(
+  dx: number,
+  dy: number,
+  nx: number,
+  ny: number,
+  al: number,
+  aw: number,
+  bl: number,
+  bw: number,
+  ca: number,
+  sa: number,
+  cb: number,
+  sb: number,
+): number {
+  const ra = al * Math.abs(ca * nx + sa * ny) + aw * Math.abs(-sa * nx + ca * ny);
+  const rb = bl * Math.abs(cb * nx + sb * ny) + bw * Math.abs(-sb * nx + cb * ny);
+  return Math.abs(dx * nx + dy * ny) - ra - rb;
 }
 
 /** Whether a robot is in a zone: any part of its bumper footprint, or (`fully`) all of it. */
@@ -136,6 +150,8 @@ export class Referee {
   private readonly halfDiag: number[];
   /** No gap at or beyond this matters: contact and pin release are both closer. */
   private readonly farGap: number;
+  /** `pins` keys per blue-red pair (blue-major order): blue pinning red, red pinning blue. */
+  private readonly pairKeys: Array<[string, string]>;
 
   constructor(private readonly m: Match) {
     this.contact = (m.def.fouls.contact ?? []).map((rule) => {
@@ -155,6 +171,11 @@ export class Referee {
     this.halfDiag = m.robots.map((r) => Math.hypot(r.archetype.frame.length, r.archetype.frame.width) / 2);
     this.pinnedBy = m.robots.map(() => 0);
     this.robotBodies = new Set(m.robots.map((r) => r.body.handle));
+    this.pairKeys = [];
+    for (const a of m.robots)
+      if (a.alliance === 'blue')
+        for (const b of m.robots)
+          if (b.alliance === 'red') this.pairKeys.push([`${a.id}>${b.id}`, `${b.id}>${a.id}`]);
     this.farGap = Math.max(
       CONTACT_GAP,
       this.pinning ? (this.pinning.releaseGap ?? DEFAULT_PIN_RELEASE_GAP) : 0,
@@ -208,8 +229,9 @@ export class Referee {
       if (a.alliance !== 'blue') continue;
       for (const b of m.robots) {
         if (b.alliance !== 'red') continue;
-        this.pin(this.pinning, a, b, gaps[k]!, bluePins[k]!, dt);
-        this.pin(this.pinning, b, a, gaps[k]!, redPins[k]!, dt);
+        const keys = this.pairKeys[k]!;
+        this.pin(this.pinning, keys[0], a, b, gaps[k]!, bluePins[k]!, dt);
+        this.pin(this.pinning, keys[1], b, a, gaps[k]!, redPins[k]!, dt);
         k++;
       }
     }
@@ -261,25 +283,27 @@ export class Referee {
 
   private contactFouls(a: Robot, b: Robot): void {
     const m = this.m;
-    for (const { rule, zones } of this.contact) {
-      if (rule.endgameOnly && !m.isEndgame) continue;
-      for (const [offender, owner] of [
-        [a, b],
-        [b, a],
-      ] as const) {
-        const inZone = (who: Robot) => zones[owner.alliance].some((z) => robotInZone(who, z, rule.fully));
-        const called =
-          rule.inside === 'either'
-            ? inZone(offender) || inZone(owner)
-            : inZone(rule.inside === 'intruder' ? offender : owner);
-        if (!called) continue;
-        if (rule.forgiveForced && forcedBy(owner, offender)) continue;
-        const key = `${rule.id}:${offender.id}>${owner.id}`;
-        if (m.time - (this.lastCall.get(key) ?? -Infinity) < (rule.repeatSec ?? DEFAULT_REPEAT_SEC)) continue;
-        this.lastCall.set(key, m.time);
-        m.addFoul(offender.alliance, rule.severity, `${rule.id} ${rule.name}`);
-      }
+    for (const check of this.contact) {
+      if (check.rule.endgameOnly && !m.isEndgame) continue;
+      this.contactFoul(check, a, b);
+      this.contactFoul(check, b, a);
     }
+  }
+
+  /** One contact rule for one direction of a touching pair: `offender` touching `owner`. */
+  private contactFoul({ rule, zones }: ContactCheck, offender: Robot, owner: Robot): void {
+    const m = this.m;
+    const owned = zones[owner.alliance];
+    const called =
+      rule.inside === 'either'
+        ? inZones(offender, owned, rule.fully) || inZones(owner, owned, rule.fully)
+        : inZones(rule.inside === 'intruder' ? offender : owner, owned, rule.fully);
+    if (!called) return;
+    if (rule.forgiveForced && forcedBy(owner, offender)) return;
+    const key = `${rule.id}:${offender.id}>${owner.id}`;
+    if (m.time - (this.lastCall.get(key) ?? -Infinity) < (rule.repeatSec ?? DEFAULT_REPEAT_SEC)) return;
+    this.lastCall.set(key, m.time);
+    m.addFoul(offender.alliance, rule.severity, `${rule.id} ${rule.name}`);
   }
 
   /**
@@ -321,14 +345,15 @@ export class Referee {
    */
   private pin(
     rule: PinningRule,
+    key: string,
     attacker: Robot,
     victim: Robot,
     gap: number,
     now: boolean,
     dt: number,
   ): void {
-    const key = `${attacker.id}>${victim.id}`;
     let p = this.pins.get(key);
+    if (!p && !now) return; // nothing on record, nothing starting
     const t = this.m.time;
     const release = rule.releaseGap ?? DEFAULT_PIN_RELEASE_GAP;
     // Pinned itself by a third robot (its own victim pushing back doesn't count).
@@ -348,13 +373,24 @@ export class Referee {
       if (p && p.endedAt !== null && t - p.endedAt >= repin) this.pins.delete(key);
       return;
     }
-    const from = () => ({
-      attackerFrom: { x: attacker.x, y: attacker.y },
-      victimFrom: { x: victim.x, y: victim.y },
-    });
     if (!p || (p.endedAt !== null && t - p.endedAt >= repin))
-      this.pins.set(key, (p = { attacker, victim, count: 0, called: 0, ...from(), endedAt: null }));
-    else if (p.endedAt !== null) Object.assign(p, from(), { endedAt: null });
+      this.pins.set(
+        key,
+        (p = {
+          attacker,
+          victim,
+          count: 0,
+          called: 0,
+          attackerFrom: { x: attacker.x, y: attacker.y },
+          victimFrom: { x: victim.x, y: victim.y },
+          endedAt: null,
+        }),
+      );
+    else if (p.endedAt !== null) {
+      p.attackerFrom = { x: attacker.x, y: attacker.y };
+      p.victimFrom = { x: victim.x, y: victim.y };
+      p.endedAt = null;
+    }
     p.count += dt;
     const count = rule.countSec ?? DEFAULT_PIN_SEC;
     const periods = Math.floor(p.count / count);
@@ -364,6 +400,12 @@ export class Referee {
       this.m.addFoul(attacker.alliance, severity, `${rule.id} pinning`, `${periods * count} s`);
     }
   }
+}
+
+/** Any part of `r` (or all of it, `fully`) is in one of `zones`. */
+function inZones(r: Robot, zones: readonly Region2D[], fully: boolean | undefined): boolean {
+  for (const z of zones) if (robotInZone(r, z, fully)) return true;
+  return false;
 }
 
 /**

@@ -14,6 +14,7 @@ import {
   type MonteCarloSpec,
 } from '../src/ui/montecarlo.ts';
 import {
+  MonteCarloPool,
   MonteCarloRun,
   type WorkerLike,
   type WorkerReply,
@@ -145,6 +146,8 @@ describe('runMatchup', () => {
 });
 
 describe('MonteCarloRun', () => {
+  /** Warm-up matches the fake workers were asked for (a real worker plays one and says nothing). */
+  const warmups: MonteCarloSpec[] = [];
   /** A fake worker that runs match-ups synchronously on a later tick, like a real one would. */
   const fakeWorker = (): WorkerLike => {
     const w: WorkerLike = {
@@ -154,11 +157,14 @@ describe('MonteCarloRun', () => {
       postMessage: (msg: WorkerRequest) =>
         setTimeout(() => {
           const send = (data: WorkerReply) => w.onmessage?.({ data } as MessageEvent<WorkerReply>);
-          if (msg.type === 'init') {
+          if (msg.type === 'warmup') {
+            warmups.push(msg.spec);
+          } else if (msg.type === 'init') {
             send({ type: 'ready' });
           } else {
-            for (const seed of msg.seeds) send({ type: 'sample', sample: sample(seed, seed % 3, 1) });
-            send({ type: 'batch-done' });
+            for (const seed of msg.seeds)
+              send({ type: 'sample', sample: sample(seed, seed % 3, 1), run: msg.run });
+            send({ type: 'batch-done', run: msg.run });
           }
         }, 0),
     };
@@ -199,6 +205,108 @@ describe('MonteCarloRun', () => {
     });
     expect(run.state).toBe('stopped');
     expect(run.samples.length).toBe(5);
+  });
+
+  it('extends an earlier run: keeps its samples and continues from its next seed', async () => {
+    const first = await new Promise<MonteCarloRun>((resolve) => {
+      new MonteCarloRun(spec(), {
+        total: 6,
+        baseSeed: 100,
+        def: ref,
+        threads: 2,
+        makeWorker: fakeWorker,
+        onUpdate: (r) => r.state !== 'running' && resolve(r),
+      });
+    });
+    expect(first.nextSeed).toBe(106);
+    const more = await new Promise<MonteCarloRun>((resolve) => {
+      new MonteCarloRun(spec(), {
+        total: 10,
+        baseSeed: first.nextSeed,
+        prior: first.samples,
+        def: ref,
+        threads: 2,
+        makeWorker: fakeWorker,
+        onUpdate: (r) => r.state !== 'running' && resolve(r),
+      });
+    });
+    expect(more.state).toBe('done');
+    expect(more.played).toBe(4);
+    expect(more.samples.map((s) => s.seed).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 10 }, (_, i) => 100 + i),
+    );
+    expect(first.samples.length).toBe(6); // the earlier run's list is left alone
+  });
+
+  it('stops as done when `until` holds, well under the cap', async () => {
+    const run = await new Promise<MonteCarloRun>((resolve) => {
+      new MonteCarloRun(spec(), {
+        total: 1000,
+        baseSeed: 1,
+        def: ref,
+        threads: 3,
+        makeWorker: fakeWorker,
+        until: (s) => s.length >= 7,
+        onUpdate: (r) => r.state !== 'running' && resolve(r),
+      });
+    });
+    expect(run.adaptive).toBe(true);
+    expect(run.state).toBe('done');
+    expect(run.samples.length).toBe(7);
+    expect(run.etaSec).toBeNull();
+  });
+
+  it("a pool keeps workers between runs and ignores a stopped run's late replies", async () => {
+    let made = 0;
+    const pool = new MonteCarloPool(() => {
+      made++;
+      return fakeWorker();
+    }, 60_000);
+    const go = (total: number, stopAt?: number) =>
+      new Promise<MonteCarloRun>((resolve) => {
+        new MonteCarloRun(spec(), {
+          total,
+          baseSeed: 1000,
+          def: ref,
+          threads: 3,
+          pool,
+          onUpdate: (r) => {
+            if (r.state === 'running' && stopAt && r.samples.length >= stopAt) r.stop();
+            else if (r.state !== 'running') resolve(r);
+          },
+        });
+      });
+    const a = await go(12);
+    expect(a.state).toBe('done');
+    expect(made).toBe(3);
+    expect(pool.size).toBe(3);
+    // Stop mid-run: the workers' match-ups in flight come back to the pool, not to the next run.
+    const b = await go(50, 2);
+    expect(b.state).toBe('stopped');
+    const c = await go(9);
+    expect(c.state).toBe('done');
+    expect(c.samples.length).toBe(9);
+    expect(c.samples.every((s) => s.seed >= 1000 && s.seed < 1009)).toBe(true);
+    expect(made).toBe(3); // nothing new was started
+    pool.dispose();
+    expect(pool.size).toBe(0);
+  });
+
+  it('warms new workers with one throwaway match each, once', async () => {
+    warmups.length = 0;
+    let made = 0;
+    const pool = new MonteCarloPool(() => {
+      made++;
+      return fakeWorker();
+    }, 60_000);
+    pool.warm(2); // just started, nothing to play yet
+    pool.warm(3, spec()); // the third is new; all three get their one warm-up
+    pool.warm(3, spec()); // nothing new
+    await new Promise((r) => setTimeout(r, 5));
+    expect(made).toBe(3);
+    expect(warmups.length).toBe(3);
+    expect(warmups.every((s) => specKey(s) === specKey(spec()))).toBe(true);
+    pool.dispose();
   });
 
   it('falls back to the main thread without workers', async () => {

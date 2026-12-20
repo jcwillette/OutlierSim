@@ -61,6 +61,45 @@ export function pointInRegion(p: Vec2, r: Region2D): boolean {
   }
 }
 
+/** Bounds of a region, in which every point `pointInRegion` accepts lies. */
+export interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * A box around `r` outside which `pointInRegion` is false, so a cheap box test can skip the full
+ * one. A circle's test is `hypot <= radius`, and `Math.hypot` is never below the larger leg; a
+ * polygon's crossing test can't toggle for a point outside its vertices' box (the margin covers the
+ * rounding of an edge's intersection).
+ */
+export function regionBounds(r: Region2D): Bounds {
+  switch (r.kind) {
+    case 'rect':
+      return { minX: r.min.x, minY: r.min.y, maxX: r.max.x, maxY: r.max.y };
+    case 'circle':
+      return {
+        minX: r.center.x - r.radius,
+        minY: r.center.y - r.radius,
+        maxX: r.center.x + r.radius,
+        maxY: r.center.y + r.radius,
+      };
+    case 'poly': {
+      const b: Bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+      for (const p of r.points) {
+        b.minX = Math.min(b.minX, p.x);
+        b.minY = Math.min(b.minY, p.y);
+        b.maxX = Math.max(b.maxX, p.x);
+        b.maxY = Math.max(b.maxY, p.y);
+      }
+      const eps = 1e-6;
+      return { minX: b.minX - eps, minY: b.minY - eps, maxX: b.maxX + eps, maxY: b.maxY + eps };
+    }
+  }
+}
+
 export function regionCenter(r: Region2D): Vec2 {
   switch (r.kind) {
     case 'rect':
@@ -119,11 +158,11 @@ export function footprint(x: number, y: number, yaw: number, length: number, wid
   const hl = length / 2;
   const hw = width / 2;
   return [
-    [hl, hw],
-    [hl, -hw],
-    [-hl, -hw],
-    [-hl, hw],
-  ].map(([a, b]) => ({ x: x + a! * c - b! * s, y: y + a! * s + b! * c }));
+    { x: x + hl * c - hw * s, y: y + hl * s + hw * c },
+    { x: x + hl * c - -hw * s, y: y + hl * s + -hw * c },
+    { x: x + -hl * c - -hw * s, y: y + -hl * s + -hw * c },
+    { x: x + -hl * c - hw * s, y: y + -hl * s + hw * c },
+  ];
 }
 
 /**
@@ -201,16 +240,21 @@ function segmentsMeet(p: Vec2, q: Vec2, r: Vec2, s: Vec2, proper: boolean): bool
   const d4 = orient(p, q, s);
   if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
   if (proper) return false;
-  const on = (a: Vec2, b: Vec2, c: Vec2) =>
+  return (
+    (d1 === 0 && onSegment(r, s, p)) ||
+    (d2 === 0 && onSegment(r, s, q)) ||
+    (d3 === 0 && onSegment(p, q, r)) ||
+    (d4 === 0 && onSegment(p, q, s))
+  );
+}
+
+/** `c` (known collinear with a-b) lies within the segment's bounding box. */
+function onSegment(a: Vec2, b: Vec2, c: Vec2): boolean {
+  return (
     Math.min(a.x, b.x) <= c.x &&
     c.x <= Math.max(a.x, b.x) &&
     Math.min(a.y, b.y) <= c.y &&
-    c.y <= Math.max(a.y, b.y);
-  return (
-    (d1 === 0 && on(r, s, p)) ||
-    (d2 === 0 && on(r, s, q)) ||
-    (d3 === 0 && on(p, q, r)) ||
-    (d4 === 0 && on(p, q, s))
+    c.y <= Math.max(a.y, b.y)
   );
 }
 

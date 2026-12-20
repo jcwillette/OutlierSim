@@ -3,7 +3,7 @@ import { GRAVITY, shotAt, solveShot, type ShotSolution } from './ballistics.ts';
 import { expandDefinition, type ExpandedGame, type XEndgame, type XStation, type XTarget } from './expand.ts';
 import { BREAKDOWN_RECOVER_SEC, MECH_RECOVER_SEC, STALL_SEC, faultRates } from './faults.ts';
 import { ScoreLedger } from './ledger.ts';
-import { bodyEpoch, stepWorld } from './bodyState.ts';
+import { SCRATCH_QUAT, SCRATCH_VEC, applyImpulse, bodyEpoch, setAngvel, stepWorld } from './bodyState.ts';
 import { PhysicsFrame, handedness } from './frame.ts';
 import { Referee, type ContactWarning, type PinCount } from './referee.ts';
 import {
@@ -16,9 +16,11 @@ import {
   gaussian,
   makeRng,
   pointInRegion,
+  regionBounds,
   turnTo,
   wrapAngle,
   yawFromQuat,
+  type Bounds,
 } from './math.ts';
 import { assertValid } from './validate.ts';
 import type {
@@ -211,7 +213,7 @@ export class Robot {
   private pvy = 0;
 
   private readPose(): void {
-    const t = this.body.translation();
+    const t = this.body.translation(SCRATCH_VEC);
     this.px = this.frame.fieldX(t.x);
     this.py = this.frame.fieldY(t.y);
     this.pz = t.z;
@@ -231,9 +233,9 @@ export class Robot {
     this.body.setLinvel(this.frame.vector(v), true);
   }
   private readVel(): void {
-    const v = this.frame.vector(this.body.linvel());
-    this.pvx = v.x;
-    this.pvy = v.y;
+    const v = this.body.linvel(SCRATCH_VEC);
+    this.pvx = this.frame.sx * v.x;
+    this.pvy = this.frame.sy * v.y;
     this.velAt = bodyEpoch;
   }
 
@@ -251,7 +253,7 @@ export class Robot {
   }
   get yaw(): number {
     if (this.yawAt !== bodyEpoch) {
-      this.pyaw = this.frame.yaw(yawFromQuat(this.body.rotation()));
+      this.pyaw = this.frame.yaw(yawFromQuat(this.body.rotation(SCRATCH_QUAT)));
       this.yawAt = bodyEpoch;
     }
     return this.pyaw;
@@ -330,6 +332,9 @@ export function shooterMayAim(
   return !sh.tags || sh.tags.some((tag) => t.tags?.includes(tag) || t.baseId === tag);
 }
 
+/** `stationsFor` with nothing in reach (shared, so a tick without a station allocates nothing). */
+const NO_STATIONS: XStation[] = [];
+
 export function canReachHandoff(r: Robot, st: { handoffHeight?: number }): boolean {
   return st.handoffHeight === undefined || (r.archetype.intake?.maxHeight ?? 0.3) >= st.handoffHeight;
 }
@@ -356,16 +361,30 @@ export class Piece {
   private px = 0;
   private py = 0;
   private pz = 0;
+  private readPose(): void {
+    const t = this.body.translation(SCRATCH_VEC);
+    this.px = this.frame.fieldX(t.x);
+    this.py = this.frame.fieldY(t.y);
+    this.pz = t.z;
+    this.poseAt = bodyEpoch;
+  }
   /** Field position. A fresh object each call (callers may keep or change it). */
   get position(): Vec3 {
-    if (this.poseAt !== bodyEpoch) {
-      const t = this.body.translation();
-      this.px = this.frame.fieldX(t.x);
-      this.py = this.frame.fieldY(t.y);
-      this.pz = t.z;
-      this.poseAt = bodyEpoch;
-    }
+    if (this.poseAt !== bodyEpoch) this.readPose();
     return { x: this.px, y: this.py, z: this.pz };
+  }
+  /** Field x / y / z, without allocating (the same numbers as `position`). */
+  get x(): number {
+    if (this.poseAt !== bodyEpoch) this.readPose();
+    return this.px;
+  }
+  get y(): number {
+    if (this.poseAt !== bodyEpoch) this.readPose();
+    return this.py;
+  }
+  get z(): number {
+    if (this.poseAt !== bodyEpoch) this.readPose();
+    return this.pz;
   }
 
   /** Put the piece at a field position (tests and tools). */
@@ -453,7 +472,11 @@ export interface MatchResult {
 let rapierReady: Promise<void> | null = null;
 /** Must be awaited once before constructing a Match (browser and Node). */
 export function initPhysics(): Promise<void> {
-  rapierReady ??= RAPIER.init();
+  // A failed load (offline, a blocked fetch) is forgotten, so the next call tries again.
+  rapierReady ??= RAPIER.init().catch((e: unknown) => {
+    rapierReady = null;
+    throw e;
+  });
   return rapierReady;
 }
 
@@ -513,6 +536,8 @@ export class Match {
   /** Pieces handed out by human player stations so far, per station id. */
   readonly stationUsed = new Map<string, number>();
   private readonly stationCooldown = new Map<string, number>();
+  /** Each station zone's box, for `stationsFor`. */
+  private readonly stationBounds = new Map<XStation, Bounds>();
   private readonly recycleQueue: Array<{ piece: Piece; target: XTarget }> = [];
   /** cos / sin of each aperture's -yaw (constant), for the per-step scoring check. */
   private readonly apertureTrig = new Map<object, [number, number]>();
@@ -614,6 +639,15 @@ export class Match {
   private updateBreakdowns(): void {
     for (const r of this.robots) {
       if (r.endgameDone) continue;
+      // Nothing to do for most robots most ticks: the checks below are cheap, the announcements rare.
+      if (
+        !r.brokenDown &&
+        !r.mechDown &&
+        (r.breakdownAt === null || r.faults.brokeDownAt !== null || this.time < r.breakdownAt) &&
+        (r.mechFailAt === null || r.faults.mechFailedAt !== null || this.time < r.mechFailAt) &&
+        (r.outages.length === 0 || r.outages[0]!.at > this.time)
+      )
+        continue;
       const name = `${r.alliance === 'blue' ? 'Blue' : 'Red'} ${r.station + 1}`;
       if (r.brokenDown) {
         if (r.breakdownRecoverAt !== null && this.time >= r.breakdownRecoverAt) {
@@ -902,7 +936,7 @@ export class Match {
       r.intakeCooldown = Math.max(0, r.intakeCooldown - dt);
       r.shootCooldown = Math.max(0, r.shootCooldown - dt);
     }
-    for (const [k, v] of this.stationCooldown) this.stationCooldown.set(k, Math.max(0, v - dt));
+    for (const [k, v] of this.stationCooldown) if (v > 0) this.stationCooldown.set(k, Math.max(0, v - dt));
 
     if (enabled) {
       for (const r of this.robots) this.updateMechanisms(r, dt);
@@ -935,9 +969,10 @@ export class Match {
       tx = cmd.vx * s * a.drive.maxSpeed;
       ty = cmd.vy * s * a.drive.maxSpeed;
     }
-    const v = this.physics.vector(r.body.linvel());
-    let dvx = tx - v.x;
-    let dvy = ty - v.y;
+    const v = r.body.linvel(SCRATCH_VEC);
+    const f = this.physics;
+    let dvx = tx - f.sx * v.x;
+    let dvy = ty - f.sy * v.y;
     const maxDv = Math.min(a.drive.maxAccel, (a.drive.traction ?? 1.1) * GRAVITY) * dt;
     const dv = Math.hypot(dvx, dvy);
     if (dv > maxDv) {
@@ -945,17 +980,17 @@ export class Match {
       dvy *= maxDv / dv;
     }
     const m = r.mass;
-    r.body.applyImpulse(this.physics.vector({ x: m * dvx, y: m * dvy, z: 0 }), true);
+    applyImpulse(r.body, f.sx * (m * dvx), f.sy * (m * dvy), 0);
 
     let targetOmega = locked ? 0 : clamp(cmd.omega, -1, 1) * a.drive.maxOmega;
     if (!locked && r.aimYaw !== null) {
       const turn = turnTo(r.yaw, r.aimYaw, handedness(r.alliance, this.def.field.symmetry));
       targetOmega = clamp(turn * 8, -a.drive.maxOmega, a.drive.maxOmega);
     }
-    const w = this.physics.omega(r.body.angvel().z);
+    const w = f.omega(r.body.angvel(SCRATCH_VEC).z);
     const maxDw = a.drive.maxOmega * 8 * dt;
     const omega = w + clamp(targetOmega - w, -maxDw, maxDw);
-    r.body.setAngvel({ x: 0, y: 0, z: this.physics.omega(omega) }, true);
+    setAngvel(r.body, 0, 0, f.omega(omega));
   }
 
   // ------------------------------------------------------------------ mechanisms
@@ -1198,14 +1233,22 @@ export class Match {
    * off, `HumanPlayerStation.knockOff`).
    */
   stationsFor(r: Robot): XStation[] {
-    if (r.mechDown) return [];
-    return this.game.stations.filter(
-      (st) =>
-        (!st.alliance || st.alliance === r.alliance) &&
-        canReachHandoff(r, st) &&
-        pointInRegion(r, st.zone) &&
-        (st.pieceTypes.some((t) => r.canHold(t)) || (st.knockOff === true && !!r.archetype.intake)),
-    );
+    if (r.mechDown) return NO_STATIONS;
+    const x = r.x;
+    const y = r.y;
+    let out: XStation[] | null = null;
+    for (const st of this.game.stations) {
+      if (st.alliance && st.alliance !== r.alliance) continue;
+      // Every tick, for every robot: a box test first, the zone test only for the stations nearby.
+      let b = this.stationBounds.get(st);
+      if (!b) this.stationBounds.set(st, (b = regionBounds(st.zone)));
+      if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
+      if (!canReachHandoff(r, st) || !pointInRegion(r, st.zone)) continue;
+      if (!st.pieceTypes.some((t) => r.canHold(t)) && !(st.knockOff === true && !!r.archetype.intake))
+        continue;
+      (out ??= []).push(st);
+    }
+    return out ?? NO_STATIONS;
   }
 
   /** Whether `r` would knock this station's piece off rather than take it (`knockOff`). */
@@ -1530,7 +1573,7 @@ export class Match {
   private updatePieceDamping(): void {
     for (const p of this.pieces) {
       if (p.status !== 'field') continue;
-      const grounded = p.position.z < p.radius + 0.05;
+      const grounded = p.z < p.radius + 0.05;
       if (grounded !== p.grounded) {
         p.grounded = grounded;
         p.body.setLinearDamping(grounded ? 0.6 : 0);
@@ -1546,14 +1589,16 @@ export class Match {
     ));
     for (const p of this.pieces) {
       if (p.status !== 'field') continue;
-      const pos = p.position;
+      const px = p.x;
+      const py = p.y;
+      const pz = p.z;
       for (const r of this.robots) {
         const lim = reach[r.id]! + p.radius;
-        const dx = pos.x - r.x;
-        const dy = pos.y - r.y;
+        const dx = px - r.x;
+        const dy = py - r.y;
         // Math.hypot is never below the larger leg, so this only skips pairs the test below rejects.
         if (Math.abs(dx) >= lim || Math.abs(dy) >= lim) continue;
-        if (Math.hypot(dx, dy) < lim && pos.z < r.archetype.frame.height + 0.3) {
+        if (Math.hypot(dx, dy) < lim && pz < r.archetype.frame.height + 0.3) {
           p.lastTouch = r.id;
           p.lastTouchAlliance = r.alliance;
         }
@@ -1567,12 +1612,14 @@ export class Match {
     if (!targets.length) return;
     for (const p of this.pieces) {
       if (p.status !== 'field') continue;
-      const pos = p.position;
+      const px = p.x;
+      const py = p.y;
+      const pz = p.z;
       for (const ts of targets) {
         const ap = ts.target.aperture!;
         if (!ts.enabled || !ts.target.accepts.includes(p.type.id)) continue;
-        const dx = pos.x - ap.center.x;
-        const dy = pos.y - ap.center.y;
+        const dx = px - ap.center.x;
+        const dy = py - ap.center.y;
         let trig = this.apertureTrig.get(ap);
         if (!trig) this.apertureTrig.set(ap, (trig = [Math.cos(-(ap.yaw ?? 0)), Math.sin(-(ap.yaw ?? 0))]));
         const [c, s] = trig;
@@ -1581,10 +1628,10 @@ export class Match {
         if (
           Math.abs(lx) > ap.size.x / 2 ||
           Math.abs(ly) > ap.size.y / 2 ||
-          Math.abs(pos.z - ap.center.z) > ap.size.z / 2
+          Math.abs(pz - ap.center.z) > ap.size.z / 2
         )
           continue;
-        if (ap.entry === 'down' && p.body.linvel().z > 0) continue;
+        if (ap.entry === 'down' && p.body.linvel(SCRATCH_VEC).z > 0) continue;
         if (ts.target.capacity !== undefined && ts.count >= ts.target.capacity) continue;
         this.scorePiece(p, ts, p.lastTouch);
         break;

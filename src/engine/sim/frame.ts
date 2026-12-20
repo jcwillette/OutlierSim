@@ -26,8 +26,9 @@ export function handedness(alliance: Alliance, symmetry: Symmetry): 1 | -1 {
  * Every map here is its own inverse (field -> physics and physics -> field alike).
  */
 export class PhysicsFrame {
-  private readonly sx: 1 | -1;
-  private readonly sy: 1 | -1;
+  /** Sign of x / y between the frames (`vector`, for callers that avoid the allocation). */
+  readonly sx: 1 | -1;
+  readonly sy: 1 | -1;
   /** A mirror reverses turning (heading, turn rate); a rotation doesn't. */
   private readonly mirrored: boolean;
 
