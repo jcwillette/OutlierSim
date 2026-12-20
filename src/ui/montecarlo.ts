@@ -78,6 +78,27 @@ export function wilson(k: number, n: number, z = 1.96): [number, number] {
   return [Math.max(0, center - half), Math.min(1, center + half)];
 }
 
+/** Half-width of the 95 % interval on the blue win rate, in win-rate units (0.03 = ±3 points). */
+export function winHalfWidth(samples: MatchupSample[]): number {
+  let wins = 0;
+  for (const s of samples) if (s.winner === 'blue') wins++;
+  const [lo, hi] = wilson(wins, samples.length);
+  return (hi - lo) / 2;
+}
+
+/** Adaptive runs stop once the win chance is known to this (±3 points)... */
+export const MC_PRECISION = 0.03;
+/** ...but never before this many match-ups (the interval is unreliable on a handful). */
+export const MC_ADAPTIVE_MIN = 50;
+
+/**
+ * The stop rule of an adaptive run. A lopsided match-up gets there fast (90 % needs ~380
+ * match-ups, 97 % ~130), an even one takes ~1 050: the cap decides.
+ */
+export function preciseEnough(samples: MatchupSample[], halfWidth = MC_PRECISION): boolean {
+  return samples.length >= MC_ADAPTIVE_MIN && winHalfWidth(samples) <= halfWidth;
+}
+
 export interface ScoreStats {
   mean: number;
   sd: number;
