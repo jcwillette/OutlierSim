@@ -378,34 +378,37 @@ export class NavGrid {
     const slow = this.slow;
     const dyn = this.dyn;
     const pen = this.pen;
-    // Octile distance to the goal cell (admissible: every step costs at least its length).
-    const h = (c: number, r: number) => {
-      const dx = Math.abs(c - gc);
-      const dy = Math.abs(r - gr);
-      return Math.max(dx, dy) + DIAG_EXTRA * Math.min(dx, dy);
-    };
+    // Paths must stay bit-identical (ADR 0006), so: the heap carries each node's g (not read back
+    // from a per-cell array: a cell can be pushed twice with g values one ulp apart, from
+    // equal-length paths summed in another order, whose f round equal, and then the one that pops
+    // first is the one whose g counts), and f is `g + (octile h)`, in that association.
     const open = this.open;
     open.clear();
     g[si] = 0;
     stamp[si] = id;
     came[si] = -1;
-    open.push(si, 0, h(si % cols, (si / cols) | 0));
+    {
+      // Octile distance to the goal cell (admissible: every step costs at least its length).
+      const dx = Math.abs((si % cols) - gc);
+      const dy = Math.abs(((si / cols) | 0) - gr);
+      open.push(si, 0, Math.max(dx, dy) + DIAG_EXTRA * Math.min(dx, dy));
+    }
     let found = false;
     while (open.size) {
       open.pop();
       const ci = open.poppedI;
-      const cg = open.poppedG;
       if (closed[ci] === id) continue;
       closed[ci] = id;
       if (ci === gi) {
         found = true;
         break;
       }
+      const cg = open.poppedG;
       const c = ci % cols;
       const r = (ci / cols) | 0;
       const mv = moves[ci]!;
-      for (let k = 0; k < 8; k++) {
-        if (!(mv & (1 << k))) continue; // off the field, into a wall, or cutting a wall's corner
+      for (let k = 0, bit = 1; k < 8; k++, bit <<= 1) {
+        if (!(mv & bit)) continue; // off the field, into a wall, or cutting a wall's corner
         const ni = ci + delta[k]!;
         if (closed[ni] === id) continue;
         const dc = STEP_DC[k]!;
@@ -417,7 +420,9 @@ export class NavGrid {
           g[ni] = ng;
           stamp[ni] = id;
           came[ni] = ci;
-          open.push(ni, ng, ng + h(c + dc, r + dr));
+          const dx = Math.abs(c + dc - gc);
+          const dy = Math.abs(r + dr - gr);
+          open.push(ni, ng, ng + (Math.max(dx, dy) + DIAG_EXTRA * Math.min(dx, dy)));
         }
       }
     }
