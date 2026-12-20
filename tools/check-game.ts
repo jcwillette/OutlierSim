@@ -6,6 +6,8 @@
  * 1. `tsc --noEmit` and ESLint on the game's folder;
  * 2. the per-game tests for that game only (`GAME=<id>`: valid definition, idle match, bots
  *    score, every robot type drives, the bots' geometry audit, blue / red symmetry);
+ *    (1 and 2 run side by side, each on its own core: ~5 s instead of ~10 s; their output is
+ *    printed step by step once each finishes)
  * 3. `npm run plausibility` for it, written to `work/<id>/plausibility.md` (`--quick`: 6 matches at
  *    normal, about half a minute; otherwise 12 at easy / normal / hard; `--static` skips it: the
  *    first two steps alone, a few seconds, for the tight loop while a definition takes shape);
@@ -13,7 +15,7 @@
  *
  * Stops at the first failing step and exits with its code.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { GAMES } from '../src/games/index.ts';
 
@@ -23,7 +25,35 @@ function arg(name: string): string | undefined {
 }
 const flag = (name: string) => process.argv.includes(`--${name}`);
 
-function main() {
+interface Step {
+  name: string;
+  cmd: string[];
+  env?: Record<string, string>;
+}
+
+/** Runs a step with its output captured (stdout and stderr in order), so steps can run at once. */
+function runPiped(step: Step) {
+  return new Promise<{ step: Step; status: number | null; output: string; secs: string }>((resolve) => {
+    const t = performance.now();
+    const chunks: Buffer[] = [];
+    const child = spawn(step.cmd[0]!, step.cmd.slice(1), {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ...step.env, ...(process.stdout.isTTY ? { FORCE_COLOR: '1' } : {}) },
+    });
+    child.stdout.on('data', (c: Buffer) => chunks.push(c));
+    child.stderr.on('data', (c: Buffer) => chunks.push(c));
+    child.on('close', (status, signal) =>
+      resolve({
+        step,
+        status: status ?? (signal ? 1 : null),
+        output: Buffer.concat(chunks).toString(),
+        secs: ((performance.now() - t) / 1000).toFixed(1),
+      }),
+    );
+  });
+}
+
+async function main() {
   const id = arg('game');
   if (!id) {
     console.error(
@@ -41,7 +71,9 @@ function main() {
   const staticOnly = flag('static');
   const workers = arg('workers');
   const tsx = ['node_modules/.bin/tsx'];
-  const steps: Array<{ name: string; cmd: string[]; env?: Record<string, string> }> = [
+  // The static steps are single-threaded and independent: they run at once. The later ones use
+  // every core themselves, so they run one after another.
+  const staticSteps: Step[] = [
     { name: 'typecheck', cmd: ['node_modules/.bin/tsc', '--noEmit'] },
     { name: 'lint', cmd: ['node_modules/.bin/eslint', `src/games/${id}`] },
     {
@@ -56,6 +88,7 @@ function main() {
       env: { GAME: id },
     },
   ];
+  const steps: Step[] = [];
   if (!staticOnly) {
     steps.push({
       name: quick ? 'plausibility (quick)' : 'plausibility',
@@ -78,6 +111,16 @@ function main() {
   if (!existsSync(`work/${id}`)) mkdirSync(`work/${id}`, { recursive: true });
   const t0 = performance.now();
   const times: string[] = [];
+  const results = await Promise.all(staticSteps.map(runPiped));
+  for (const r of results) {
+    console.log(`\n== ${r.step.name}: ${r.step.cmd.join(' ')}`);
+    process.stdout.write(r.output);
+    if (r.status !== 0) {
+      console.error(`\nFAILED at ${r.step.name} after ${r.secs} s (exit ${r.status}).`);
+      process.exit(r.status ?? 1);
+    }
+    times.push(`${r.step.name} ${r.secs} s`);
+  }
   for (const step of steps) {
     const t = performance.now();
     console.log(`\n== ${step.name}: ${step.cmd.join(' ')}`);
@@ -98,4 +141,4 @@ function main() {
   if (!staticOnly) console.log(`Plausibility report: work/${id}/plausibility.md`);
 }
 
-main();
+await main();
