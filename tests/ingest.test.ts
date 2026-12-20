@@ -89,7 +89,7 @@ describe.skipIf(!poppler)('ingest-manual.sh', () => {
     const out = join(root, 'work/test-game/manual');
     expect(readdirSync(join(out, 'pages')).length).toBe(30);
     expect(readFileSync(join(out, 'pages/p007.txt'), 'utf8')).toContain('GAME ELEMENT 7');
-    expect(readFileSync(join(out, 'headings.txt'), 'utf8')).toMatch(/^p012  1\.2 GAME ELEMENT 12$/m);
+    expect(readFileSync(join(out, 'headings.txt'), 'utf8')).toMatch(/^p012 {2}1\.2 GAME ELEMENT 12$/m);
     expect(readFileSync(join(out, 'rules.md'), 'utf8')).toMatch(/^- p010: G210 \*Stay out\.\*/m);
     const index = readFileSync(join(out, 'index.md'), 'utf8');
     expect(index).toMatch(/## Match timing\n\n`[^`]+`\n\n- p0\d\d \(\d+ hits\)/);
