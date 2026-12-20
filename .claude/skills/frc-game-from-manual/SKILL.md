@@ -87,7 +87,8 @@ If a strategy brief is in `work/<id>/`, check the checklist against its sections
 ## Step 4: Verify
 
 ```bash
-npm run check -- --game <id> --quick       # while iterating: typecheck, lint, this game's tests, 6 matches at normal (~20 s)
+npm run check -- --game <id> --static      # while the definition takes shape: typecheck, lint, this game's tests (~7 s)
+npm run check -- --game <id> --quick       # while iterating: the same plus 6 matches at normal (~20 s)
 npm run check -- --game <id> --e2e         # before shipping: the full plausibility matrix too, then a build and the browser smoke test for this game
 ```
 
