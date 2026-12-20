@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
-import { restHeight, type ExpandedGame, type XElement } from '../sim/expand.ts';
+import { restHeight, type ExpandedGame, type XElement, type XStation } from '../sim/expand.ts';
 import { eulerToQuat, regionOutline } from '../sim/math.ts';
 import type { Match, Piece, Robot } from '../sim/match.ts';
 import type { Alliance, PieceShape, Region2D } from '../sim/types.ts';
@@ -132,7 +132,7 @@ export class FieldView {
   private readonly pieceMat = new Map<string, THREE.Material>();
   private readonly endgameZones: THREE.Object3D[] = [];
   /** Pieces drawn resting at supply-limited stations (`HumanPlayerStation.display`), by station. */
-  private readonly stationPieces: Array<{ key: string; supply: number; mesh: THREE.Mesh }> = [];
+  private readonly stationPieces: Array<{ st: XStation; alliance: Alliance; mesh: THREE.Mesh }> = [];
   private readonly playerRing: THREE.Mesh;
 
   constructor(
@@ -227,7 +227,7 @@ export class FieldView {
         mesh.castShadow = true;
         this.scene.add(mesh);
         // A station shared by both alliances (no `alliance`) is drawn until either has used it up.
-        this.stationPieces.push({ key: `${st.id}:${st.alliance ?? 'blue'}`, supply: st.supply ?? 1, mesh });
+        this.stationPieces.push({ st, alliance: st.alliance ?? 'blue', mesh });
       }
     }
     for (const a of game.endgame) {
@@ -443,7 +443,12 @@ export class FieldView {
       m.position.set(t.x, t.y, t.z);
       m.quaternion.set(q.x, q.y, q.z, q.w);
     }
-    for (const sp of this.stationPieces) sp.mesh.visible = (match.stationUsed.get(sp.key) ?? 0) < sp.supply;
+    // Drawn while the station has a piece left for that alliance (one, if its supply is unlimited).
+    for (const sp of this.stationPieces)
+      sp.mesh.visible =
+        sp.st.supply === undefined
+          ? (match.stationUsed.get(`${sp.st.id}:${sp.alliance}`) ?? 0) < 1
+          : match.stationLeft(sp.st, sp.alliance) > 0;
     const pulse = match.isEndgame ? 0.6 + 0.4 * Math.sin(match.time * 6) : 0.35;
     for (const o of this.endgameZones) {
       const mat = (o as THREE.LineLoop).material as THREE.LineBasicMaterial;

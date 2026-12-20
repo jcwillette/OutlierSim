@@ -140,8 +140,9 @@ function summarizeMatch(job: Job, seed: number, m: Match, r: MatchResult): Sampl
         won: s.won,
         targets,
         // From the ledger: auto actions (an auto dock) are released at teleop, so the end-of-match
-        // counts in `s.endgame` only have the teleop ones.
-        endgameActions: endgameCounts(m, a),
+        // counts in `s.endgame` only have the teleop ones. The ledger skips 0-point actions (2012's
+        // Coopertition balance), which only the end-of-match counts have.
+        endgameActions: endgameCounts(m, a, s.endgame),
       };
     }),
     robots: r.robots.map((x) => ({
@@ -153,14 +154,19 @@ function summarizeMatch(job: Job, seed: number, m: Match, r: MatchResult): Sampl
   };
 }
 
-/** Endgame actions an alliance completed (auto and teleop), by base id, from the score ledger. */
-function endgameCounts(m: Match, alliance: 'blue' | 'red'): Record<string, number> {
+/** Endgame actions an alliance completed (auto and teleop), by base id, from the score ledger and the end-of-match counts. */
+function endgameCounts(
+  m: Match,
+  alliance: 'blue' | 'red',
+  atEnd: Record<string, number>,
+): Record<string, number> {
   const ids = new Set(m.def.endgame.map((e) => e.id));
   const out: Record<string, number> = {};
   for (const e of m.ledger.entries) {
     const base = sourceBase(e.source);
     if (e.alliance === alliance && e.robotId !== null && ids.has(base)) out[base] = (out[base] ?? 0) + 1;
   }
+  for (const [id, n] of Object.entries(atEnd)) if (ids.has(id) && n > (out[id] ?? 0)) out[id] = n;
   return out;
 }
 

@@ -190,7 +190,11 @@ export function expandDefinition(def: GameDefinition): ExpandedGame {
     zones: expandSided(def.field.zones, (z) => ({ ...z, region: flipRegion(z.region, sym, f) })),
     targets: expandSided(def.targets, (t) => flipTarget(t, sym, f)),
     stations: expandSided(def.stations, (s) => flipStation(s, sym, f)),
-    endgame: expandSided(def.endgame, (a) => ({ ...a, zones: a.zones.map((z) => flipRegion(z, sym, f)) })),
+    endgame: expandSided(def.endgame, (a) => ({
+      ...a,
+      zones: a.zones.map((z) => flipRegion(z, sym, f)),
+      ...(a.approach ? { approach: a.approach.map((p) => flipPoint(p, sym, f)) } : {}),
+    })),
     awards: expandSided(def.awards, (a) => ({ ...a, zone: flipRegion(a.zone, sym, f) })),
     staged,
     startPoses: {

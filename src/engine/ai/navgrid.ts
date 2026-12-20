@@ -98,17 +98,20 @@ export function obstacleFootprints(
     });
     const minZ = Math.min(...world.map((w) => w.z));
     const maxZ = Math.max(...world.map((w) => w.z));
-    const kind = tooLow
-      ? 'wall'
-      : e.nav === 'wall' || e.nav === 'ramp'
-        ? e.nav
-        : maxZ >= DRIVABLE_HEIGHT
-          ? minZ > robotHeight
-            ? null // overhead: robots fit under it
-            : 'wall'
-          : maxZ >= SLOW_MIN_HEIGHT
-            ? 'ramp'
-            : null;
+    // `navOpponent`: each alliance plans in its own frame (`AllianceNav`), where the sided elements
+    // keep their places and labels (`fieldFromRed`), so the opponent's copy is the red one for both.
+    const kind =
+      tooLow || (e.navOpponent === 'wall' && e.alliance === 'red')
+        ? 'wall'
+        : e.nav === 'wall' || e.nav === 'ramp'
+          ? e.nav
+          : maxZ >= DRIVABLE_HEIGHT
+            ? minZ > robotHeight
+              ? null // overhead: robots fit under it
+              : 'wall'
+            : maxZ >= SLOW_MIN_HEIGHT
+              ? 'ramp'
+              : null;
     if (kind !== (slow ? 'ramp' : 'wall')) continue;
     out.push({ kind: 'poly', points: convexHull2D(world) });
   }
