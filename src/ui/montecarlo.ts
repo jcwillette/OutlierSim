@@ -68,6 +68,25 @@ export function runMatchup(def: GameDefinition, spec: MonteCarloSpec, seed: numb
   };
 }
 
+/**
+ * Play the first `seconds` of one match-up and throw it away: warms a fresh worker's JIT (its first
+ * full match otherwise takes two to three times as long as the next) without holding it for a whole
+ * match when a run starts right away. Changes no result: each match is its own world.
+ */
+export function warmUp(def: GameDefinition, spec: MonteCarloSpec, seconds = 40): void {
+  const lineup = resolveLineup(def, spec.lineup, null, dealRng(0));
+  const m = new Match(def, { seed: 0, archetypes: lineup.archetypes, breakdowns: spec.breakdowns });
+  attachBots(m, {
+    partners: spec.difficulty.blue,
+    opponents: spec.difficulty.red,
+    playerId: null,
+    roles: lineup.roles,
+    strategies: lineup.strategies,
+  });
+  m.start();
+  while (!m.isOver && m.time < seconds) m.step();
+}
+
 /** 95 % Wilson score interval for k successes in n trials. */
 export function wilson(k: number, n: number, z = 1.96): [number, number] {
   if (n === 0) return [0, 1];

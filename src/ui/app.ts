@@ -797,8 +797,8 @@ export class App {
     ];
     const last = this.mc && specKey(this.mc.spec) === specKey(this.mcSpec(def)) ? this.mc : null;
     const lastSummary = last && last.samples.length ? summarize(last.samples) : null;
-    // Start a few simulators loading now, so the first result doesn't wait for them.
-    this.mcPool?.warm(Math.min(4, this.mcThreads()));
+    // Start a few simulators loading and warming up now, so the first result doesn't wait for them.
+    this.mcPool?.warm(Math.min(4, this.mcThreads()), this.mcSpec(def));
     return h(
       'div',
       {},

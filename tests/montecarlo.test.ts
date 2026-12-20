@@ -146,6 +146,8 @@ describe('runMatchup', () => {
 });
 
 describe('MonteCarloRun', () => {
+  /** Warm-up matches the fake workers were asked for (a real worker plays one and says nothing). */
+  const warmups: MonteCarloSpec[] = [];
   /** A fake worker that runs match-ups synchronously on a later tick, like a real one would. */
   const fakeWorker = (): WorkerLike => {
     const w: WorkerLike = {
@@ -155,7 +157,9 @@ describe('MonteCarloRun', () => {
       postMessage: (msg: WorkerRequest) =>
         setTimeout(() => {
           const send = (data: WorkerReply) => w.onmessage?.({ data } as MessageEvent<WorkerReply>);
-          if (msg.type === 'init') {
+          if (msg.type === 'warmup') {
+            warmups.push(msg.spec);
+          } else if (msg.type === 'init') {
             send({ type: 'ready' });
           } else {
             for (const seed of msg.seeds)
@@ -286,6 +290,23 @@ describe('MonteCarloRun', () => {
     expect(made).toBe(3); // nothing new was started
     pool.dispose();
     expect(pool.size).toBe(0);
+  });
+
+  it('warms new workers with one throwaway match each, once', async () => {
+    warmups.length = 0;
+    let made = 0;
+    const pool = new MonteCarloPool(() => {
+      made++;
+      return fakeWorker();
+    }, 60_000);
+    pool.warm(2); // just started, nothing to play yet
+    pool.warm(3, spec()); // the third is new; all three get their one warm-up
+    pool.warm(3, spec()); // nothing new
+    await new Promise((r) => setTimeout(r, 5));
+    expect(made).toBe(3);
+    expect(warmups.length).toBe(3);
+    expect(warmups.every((s) => specKey(s) === specKey(spec()))).toBe(true);
+    pool.dispose();
   });
 
   it('falls back to the main thread without workers', async () => {

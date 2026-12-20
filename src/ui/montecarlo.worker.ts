@@ -6,7 +6,7 @@
 import { initPhysics } from '../engine/sim/match.ts';
 import type { GameDefinition } from '../engine/sim/types.ts';
 import { findGame } from '../games/index.ts';
-import { runMatchup, specKey, type MonteCarloSpec } from './montecarlo.ts';
+import { runMatchup, specKey, warmUp, type MonteCarloSpec } from './montecarlo.ts';
 import { applyTuning } from './tuning.ts';
 import type { WorkerReply, WorkerRequest } from './montecarloPool.ts';
 
@@ -28,19 +28,28 @@ ctx.onmessage = (e) => {
   queue = queue.then(() => handle(e.data));
 };
 
+/** Loads `s` (once per distinct setup) and returns its tuned definition. */
+async function prepare(s: MonteCarloSpec): Promise<GameDefinition> {
+  await physics;
+  const k = specKey(s);
+  if (k !== key || !def) {
+    const base = findGame(s.gameId);
+    if (!base) throw new Error(`Unknown game '${s.gameId}'`);
+    spec = s;
+    def = applyTuning(base, s.tuning);
+    key = k;
+  }
+  return def;
+}
+
 async function handle(msg: WorkerRequest): Promise<void> {
   try {
     if (msg.type === 'init') {
-      await physics;
-      const k = specKey(msg.spec);
-      if (k !== key) {
-        const base = findGame(msg.spec.gameId);
-        if (!base) throw new Error(`Unknown game '${msg.spec.gameId}'`);
-        spec = msg.spec;
-        def = applyTuning(base, msg.spec.tuning);
-        key = k;
-      }
+      await prepare(msg.spec);
       reply({ type: 'ready' });
+    } else if (msg.type === 'warmup') {
+      // Part of a match nobody reads, so the JIT has compiled the engine before the first real run.
+      warmUp(await prepare(msg.spec), msg.spec);
     } else if (msg.type === 'run') {
       if (!spec || !def) throw new Error('worker not initialized');
       for (const seed of msg.seeds)

@@ -24,6 +24,8 @@ export function defaultThreads(cores: number): number {
 
 export type WorkerRequest =
   | { type: 'init'; spec: MonteCarloSpec }
+  /** Play one throwaway match of `spec` (no reply): warms the worker's JIT before the first run. */
+  | { type: 'warmup'; spec: MonteCarloSpec }
   /** Play these seeds for run `run`; every reply for them carries the same `run`. */
   | { type: 'run'; seeds: number[]; run: number };
 export type WorkerReply =
@@ -48,6 +50,7 @@ export class MonteCarloPool {
   private idle: WorkerLike[] = [];
   private busy = new Set<WorkerLike>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly warmed = new WeakSet<WorkerLike>();
 
   constructor(
     private readonly make: () => WorkerLike = defaultWorker,
@@ -60,9 +63,21 @@ export class MonteCarloPool {
     return this.idle.length + this.busy.size;
   }
 
-  /** Starts workers ahead of a run, so its first result doesn't wait for them to load. */
-  warm(n: number): void {
+  /**
+   * Starts workers ahead of a run, so its first result doesn't wait for them to load. With `spec`,
+   * each new worker also plays one throwaway match of it: a fresh worker's first match takes two
+   * to three times as long as the next (the JIT is cold; building the game's nav grid and shot
+   * spots is only ~0.1 s of that), and this moves that wait to while the menu is open. A warm-up
+   * changes no result: every match is its own world, and the caches hold static geometry.
+   */
+  warm(n: number, spec?: MonteCarloSpec): void {
     while (this.size < n) this.idle.push(this.make());
+    if (spec)
+      for (const w of this.idle) {
+        if (this.warmed.has(w)) continue;
+        this.warmed.add(w);
+        w.postMessage({ type: 'warmup', spec });
+      }
     this.touch();
   }
 
