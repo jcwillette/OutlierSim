@@ -319,6 +319,17 @@ export interface ShotOption {
 }
 
 /** Whether a robot's intake reaches a station's handoff height (shelf). */
+/**
+ * Whether a shooter may aim at target `t`: a shooter with `tags` only at targets carrying one of them
+ * (or whose base id is one). The one test the engine, the bots and the audit all use.
+ */
+export function shooterMayAim(
+  sh: { tags?: readonly string[] },
+  t: { baseId: string; tags?: readonly string[] },
+): boolean {
+  return !sh.tags || sh.tags.some((tag) => t.tags?.includes(tag) || t.baseId === tag);
+}
+
 export function canReachHandoff(r: Robot, st: { handoffHeight?: number }): boolean {
   return st.handoffHeight === undefined || (r.archetype.intake?.maxHeight ?? 0.3) >= st.handoffHeight;
 }
@@ -1364,7 +1375,7 @@ export class Match {
   private shotOption(r: Robot, sh: Shooter, ts: TargetState): ShotOption | null {
     const t = ts.target;
     if (!t.aperture || !this.canUseTarget(r, ts)) return null;
-    if (sh.tags && !sh.tags.some((tag) => t.tags?.includes(tag) || t.baseId === tag)) return null;
+    if (!shooterMayAim(sh, t)) return null;
     const pieceType = r.held.find((h) => sh.pieceTypes.includes(h) && t.accepts.includes(h));
     if (!pieceType) return null;
     const aim = t.aimPoint ?? t.aperture.center;

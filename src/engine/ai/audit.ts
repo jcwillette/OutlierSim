@@ -1,4 +1,5 @@
 import { expandDefinition, restHeight } from '../sim/expand.ts';
+import { shooterMayAim } from '../sim/match.ts';
 import { footprint, footprintOverlaps, pointInRegion, regionCenter } from '../sim/math.ts';
 import type { GameDefinition, Region2D, RobotArchetype, Vec2 } from '../sim/types.ts';
 import { approachHeading, findShotSpots, navInflation } from './bot.ts';
@@ -108,7 +109,7 @@ export function auditDefinition(def: GameDefinition): AuditIssue[] {
           !!sh &&
           sh.pieceTypes.some((p) => t.accepts.includes(p)) &&
           canGet(n.arch, sh.pieceTypes) &&
-          (!sh.tags || sh.tags.some((tag) => t.tags?.includes(tag) || t.baseId === tag))
+          shooterMayAim(sh, t)
         );
       });
       if (!able.length && !t.place) warn(subject, 'no robot type can shoot here');

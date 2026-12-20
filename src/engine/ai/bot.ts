@@ -8,6 +8,7 @@ import {
   type Robot,
   type RobotCommand,
   type RobotController,
+  shooterMayAim,
 } from '../sim/match.ts';
 import { handedness as frameHandedness } from '../sim/frame.ts';
 import { DEFAULT_PIN_RELEASE_GAP, DEFAULT_PIN_SEC, DEFAULT_REPIN_SEC } from '../sim/referee.ts';
@@ -613,7 +614,7 @@ export class BotBrain implements RobotController {
       if (t.place && placeTime !== null)
         consider(pts, this.travelBetween(r, from, regionCenter(t.place.zone)) + placeTime + m.alignSec(r, t));
       const sh = r.archetype.shooter;
-      if (t.aperture && sh?.pieceTypes.includes(type)) {
+      if (t.aperture && sh?.pieceTypes.includes(type) && shooterMayAim(sh, t)) {
         const spot = shotSpots(m, r, t).nearest(from);
         if (spot) consider(pts, this.travelBetween(r, from, spot) + sh.reloadSec + 0.4);
       }
@@ -729,7 +730,12 @@ export class BotBrain implements RobotController {
         }
       }
       const sh = r.archetype.shooter;
-      if (t.aperture && sh && r.held.some((h) => sh.pieceTypes.includes(h) && t.accepts.includes(h))) {
+      if (
+        t.aperture &&
+        sh &&
+        shooterMayAim(sh, t) &&
+        r.held.some((h) => sh.pieceTypes.includes(h) && t.accepts.includes(h))
+      ) {
         const best = shotSpots(m, r, t).nearest(r);
         if (best) {
           const aim = t.aimPoint ?? t.aperture.center;
@@ -2053,7 +2059,7 @@ function scoringSpot(m: Match, o: Robot, from: Vec2): Vec2 {
     for (const ts of m.targets.values()) {
       const t = ts.target;
       if (!ts.enabled || !t.aperture || (t.alliance && t.alliance !== o.alliance)) continue;
-      if (!t.accepts.some((p) => sh.pieceTypes.includes(p))) continue;
+      if (!t.accepts.some((p) => sh.pieceTypes.includes(p)) || !shooterMayAim(sh, t)) continue;
       const spot = shotSpots(m, o, t).nearest(from);
       if (!spot) continue;
       const d = Math.hypot(spot.x - from.x, spot.y - from.y);
