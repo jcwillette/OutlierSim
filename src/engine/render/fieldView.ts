@@ -54,6 +54,33 @@ const UNIT = new THREE.Vector3(1, 1, 1);
 const POSE = new THREE.Matrix4();
 const HIDDEN = new THREE.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
+/**
+ * The scene's background, fog, sky light and sun (the sun casts the shadows) for a field `L` by `W`
+ * meters. `warmShaders` (warmup.ts) lights its stand-in scene with this too: the lights are part
+ * of every shader program's cache key.
+ */
+export function lightScene(scene: THREE.Scene, L: number, W: number, shadowMapSize: number): void {
+  scene.background = new THREE.Color(0x14171c);
+  scene.fog = new THREE.Fog(0x14171c, 30, 60);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x404040, 1.6);
+  hemi.position.set(0, 0, 10);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+  sun.position.set(L * 0.3, W * 0.2, 12);
+  sun.target.position.set(L / 2, W / 2, 0);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+  Object.assign(sun.shadow.camera, {
+    left: -L / 1.6,
+    right: L / 1.6,
+    top: W,
+    bottom: -W,
+    near: 1,
+    far: 30,
+  });
+  scene.add(sun, sun.target);
+}
+
 /** A field element's geometry in field coordinates (its pose baked in), non-indexed so it can merge. */
 function elementGeometry(e: XElement): THREE.BufferGeometry {
   let geo: THREE.BufferGeometry;
@@ -217,27 +244,7 @@ export class FieldView {
     opts: { shadowMapSize?: number } = {},
   ) {
     const { length: L, width: W, wallHeight: H } = game.def.field;
-    this.scene.background = new THREE.Color(0x14171c);
-    this.scene.fog = new THREE.Fog(0x14171c, 30, 60);
-
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x404040, 1.6);
-    hemi.position.set(0, 0, 10);
-    this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
-    sun.position.set(L * 0.3, W * 0.2, 12);
-    sun.target.position.set(L / 2, W / 2, 0);
-    sun.castShadow = true;
-    const shadowSize = opts.shadowMapSize ?? 2048;
-    sun.shadow.mapSize.set(shadowSize, shadowSize);
-    Object.assign(sun.shadow.camera, {
-      left: -L / 1.6,
-      right: L / 1.6,
-      top: W,
-      bottom: -W,
-      near: 1,
-      far: 30,
-    });
-    this.scene.add(sun, sun.target);
+    lightScene(this.scene, L, W, opts.shadowMapSize ?? 2048);
 
     // carpet + surroundings
     const carpet = new THREE.Mesh(

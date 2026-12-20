@@ -11,6 +11,7 @@ import {
   type ButtonEvent,
 } from '../engine/input/input.ts';
 import { Match, initPhysics, type MatchResult, type Robot } from '../engine/sim/match.ts';
+import { warmShaders } from '../engine/render/warmup.ts';
 import type { Alliance, GameDefinition } from '../engine/sim/types.ts';
 import { GAMES } from '../games/index.ts';
 import {
@@ -234,6 +235,12 @@ export class App {
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
+    // Compile the match's shaders while the menu is open (a ~0.5 s hitch at the first frame otherwise).
+    const warm = () => {
+      if (!this.session) warmShaders(this.renderer);
+    };
+    if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 2000 });
+    else setTimeout(warm, 500);
   }
 
   private games(): GameDefinition[] {
