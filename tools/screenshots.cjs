@@ -7,8 +7,10 @@
  *
  * Writes <out>/<id>/t<seconds>-<camera>.png and <out>/<id>/driver-start.png (the student's first
  * view in play mode), then lists them. `--seed` plays the same bot match every time (the win
- * probability's replay), so two sets of shots differ only where the rendering does (the chase
- * camera still eases by wall-clock time, so it can sit a little differently).
+ * probability's replay) and each time is hit on the exact physics step (the match is held just
+ * before it and stepped up to it), so two sets of shots differ only where the rendering does: the
+ * overhead and driver shots pixel for pixel; the sideline and chase cameras ease by wall-clock
+ * time, so they sit a little differently each run.
  */
 const { chromium } = require('playwright');
 const fs = require('node:fs');
@@ -89,11 +91,19 @@ const CAMERAS = ['overhead', 'sideline', 'chase', 'driver'];
     await w.keyboard.press('BracketRight');
     await w.keyboard.press('BracketRight');
     for (const t of times) {
-      await w.waitForFunction((at) => globalThis.outlierSim.session?.match.time >= at, t, {
+      // Hold the match (without the pause overlay, which blurs the view) a little before the time,
+      // then step it to the exact physics step, so a seeded match shows the same frame every run.
+      // (2 s early: at 4x, one slow frame of the headless browser can be a second of match time.)
+      await w.waitForFunction((at) => globalThis.outlierSim.session?.match.time >= at - 2, t, {
         timeout: 120_000,
       });
-      // Hold the match (without the pause overlay, which blurs the view) while the cameras shoot.
-      await w.evaluate(() => (globalThis.outlierSim.session.state = 'paused'));
+      const at = await w.evaluate((at) => {
+        const s = globalThis.outlierSim.session;
+        s.state = 'paused';
+        while (s.match.time < at && !s.match.isOver) s.match.step();
+        return s.match.time;
+      }, t);
+      console.log(`t${t}: match time ${at.toFixed(3)} s`);
       for (const cam of CAMERAS) {
         await w.evaluate((mode) => {
           const s = globalThis.outlierSim.session;

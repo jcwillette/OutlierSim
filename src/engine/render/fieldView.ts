@@ -40,6 +40,20 @@ function pieceGeometry(shape: PieceShape): THREE.BufferGeometry {
   }
 }
 
+/** All pieces of one type: one draw call (and one shadow pass) however many there are. */
+interface PieceBatch {
+  mesh: THREE.InstancedMesh;
+  /** Each piece's instance index, by piece id. */
+  slot: Map<number, number>;
+}
+// Scratch for the pieces' instance matrices. A hidden piece (scored, held, gone) gets the zero
+// matrix: no pixels and no shadow, and no per-instance visibility to bookkeep.
+const POS = new THREE.Vector3();
+const QUAT = new THREE.Quaternion();
+const UNIT = new THREE.Vector3(1, 1, 1);
+const POSE = new THREE.Matrix4();
+const HIDDEN = new THREE.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
 /** A field element's geometry in field coordinates (its pose baked in), non-indexed so it can merge. */
 function elementGeometry(e: XElement): THREE.BufferGeometry {
   let geo: THREE.BufferGeometry;
@@ -187,7 +201,8 @@ interface RobotVisual {
 export class FieldView {
   readonly scene = new THREE.Scene();
   private readonly robots = new Map<number, RobotVisual>();
-  private readonly pieces = new Map<number, THREE.Mesh>();
+  /** Every piece of one type is one instance of that type's `InstancedMesh` (`PieceBatch`). */
+  private readonly pieceBatches = new Map<string, PieceBatch>();
   private readonly pieceGeo = new Map<string, THREE.BufferGeometry>();
   private readonly pieceMat = new Map<string, THREE.Material>();
   private readonly endgameZones: THREE.Object3D[] = [];
@@ -360,24 +375,56 @@ export class FieldView {
     return v;
   }
 
-  private pieceMesh(p: Piece): THREE.Mesh {
-    let m = this.pieces.get(p.id);
-    if (m) return m;
+  /**
+   * The instanced mesh of `p`'s type and `p`'s slot in it. Pieces are never removed from a match
+   * (a scored one is hidden with a zero matrix), so slots are handed out once, in order of first
+   * sight; a batch that fills up is rebuilt at twice the size (2025's human players spawn pieces).
+   */
+  private pieceSlot(p: Piece): [THREE.InstancedMesh, number] {
     const t = p.type;
-    let geo = this.pieceGeo.get(t.id);
-    if (!geo) {
-      geo = pieceGeometry(t.shape);
-      this.pieceGeo.set(t.id, geo);
+    let b = this.pieceBatches.get(t.id);
+    if (!b) {
+      let geo = this.pieceGeo.get(t.id);
+      if (!geo) {
+        geo = pieceGeometry(t.shape);
+        this.pieceGeo.set(t.id, geo);
+      }
+      let mat = this.pieceMat.get(t.id);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.5 });
+        this.pieceMat.set(t.id, mat);
+      }
+      b = { mesh: this.instancedPieces(geo, mat, 64), slot: new Map() };
+      this.pieceBatches.set(t.id, b);
     }
-    let mat = this.pieceMat.get(t.id);
-    if (!mat) {
-      mat = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.5 });
-      this.pieceMat.set(t.id, mat);
+    let i = b.slot.get(p.id);
+    if (i === undefined) {
+      i = b.slot.size;
+      b.slot.set(p.id, i);
+      if (i >= b.mesh.instanceMatrix.count) {
+        const grown = this.instancedPieces(b.mesh.geometry, b.mesh.material, 2 * b.mesh.instanceMatrix.count);
+        (grown.instanceMatrix.array as Float32Array).set(b.mesh.instanceMatrix.array as Float32Array);
+        this.scene.remove(b.mesh);
+        b.mesh.dispose();
+        b.mesh = grown;
+      }
+      b.mesh.count = i + 1;
     }
-    m = new THREE.Mesh(geo, mat);
+    return [b.mesh, i];
+  }
+
+  private instancedPieces(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material | THREE.Material[],
+    capacity: number,
+  ): THREE.InstancedMesh {
+    const m = new THREE.InstancedMesh(geo, mat, capacity);
+    m.count = 0;
     m.castShadow = true;
+    // Its bounds would be the geometry's at the origin; the pieces are all over the field.
+    m.frustumCulled = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(m);
-    this.pieces.set(p.id, m);
     return m;
   }
 
@@ -483,30 +530,34 @@ export class FieldView {
     }
     const stacked = new Map<string, number>();
     for (const p of match.pieces) {
-      const m = this.pieceMesh(p);
+      const [mesh, i] = this.pieceSlot(p);
       if (p.status === 'scored' && p.scoredIn) {
         const target = match.targets.get(p.scoredIn)?.target;
         const at = target?.display;
-        m.visible = !!at;
         if (at && target) {
           const n = stacked.get(p.scoredIn) ?? 0;
           stacked.set(p.scoredIn, n + 1);
           const step = target.displayStep ?? { x: 0, y: 0, z: 2 * restHeight(p.type.shape) };
-          m.position.set(at.x + n * step.x, at.y + n * step.y, at.z + n * step.z);
+          POS.set(at.x + n * step.x, at.y + n * step.y, at.z + n * step.z);
           if (target.displayRotation) {
             const q = eulerToQuat(target.displayRotation);
-            m.quaternion.set(q.x, q.y, q.z, q.w);
-          } else m.quaternion.identity();
-        }
+            QUAT.set(q.x, q.y, q.z, q.w);
+          } else QUAT.identity();
+          mesh.setMatrixAt(i, POSE.compose(POS, QUAT, UNIT));
+        } else mesh.setMatrixAt(i, HIDDEN);
         continue;
       }
-      m.visible = p.status === 'field';
-      if (!m.visible) continue;
+      if (p.status !== 'field') {
+        mesh.setMatrixAt(i, HIDDEN);
+        continue;
+      }
       const t = p.position;
       const q = match.physics.quat(p.body.rotation());
-      m.position.set(t.x, t.y, t.z);
-      m.quaternion.set(q.x, q.y, q.z, q.w);
+      POS.set(t.x, t.y, t.z);
+      QUAT.set(q.x, q.y, q.z, q.w);
+      mesh.setMatrixAt(i, POSE.compose(POS, QUAT, UNIT));
     }
+    for (const b of this.pieceBatches.values()) b.mesh.instanceMatrix.needsUpdate = true;
     for (const sp of this.stationPieces) sp.mesh.visible = (match.stationUsed.get(sp.key) ?? 0) < sp.supply;
     const pulse = match.isEndgame ? 0.6 + 0.4 * Math.sin(match.time * 6) : 0.35;
     for (const o of this.endgameZones) {
