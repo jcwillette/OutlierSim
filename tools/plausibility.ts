@@ -139,9 +139,12 @@ function summarizeMatch(job: Job, seed: number, m: Match, r: MatchResult): Sampl
         bonuses: Object.keys(s.rpBreakdown).filter((k) => k !== 'win' && k !== 'tie'),
         won: s.won,
         targets,
-        // From the ledger: auto actions (an auto dock) are released at teleop, so the end-of-match
-        // counts in `s.endgame` only have the teleop ones.
-        endgameActions: endgameCounts(m, a),
+        endgameActions: endgameCounts(
+          new Set(m.def.endgame.map((e) => e.id)),
+          m.ledger.entries,
+          a,
+          s.endgame,
+        ),
       };
     }),
     robots: r.robots.map((x) => ({
@@ -153,14 +156,23 @@ function summarizeMatch(job: Job, seed: number, m: Match, r: MatchResult): Sampl
   };
 }
 
-/** Endgame actions an alliance completed (auto and teleop), by base id, from the score ledger. */
-function endgameCounts(m: Match, alliance: 'blue' | 'red'): Record<string, number> {
-  const ids = new Set(m.def.endgame.map((e) => e.id));
+/**
+ * Endgame actions an alliance completed (auto and teleop), by base id. The score ledger has the ones
+ * that scored, auto ones included (an auto dock is released at teleop, so the end-of-match counts
+ * `atEnd` only have the teleop ones); `atEnd` has the ones worth 0 points, which the ledger skips.
+ */
+export function endgameCounts(
+  ids: ReadonlySet<string>,
+  entries: readonly { source: string; alliance: string; robotId: number | null }[],
+  alliance: 'blue' | 'red',
+  atEnd: Readonly<Record<string, number>>,
+): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const e of m.ledger.entries) {
+  for (const e of entries) {
     const base = sourceBase(e.source);
     if (e.alliance === alliance && e.robotId !== null && ids.has(base)) out[base] = (out[base] ?? 0) + 1;
   }
+  for (const [id, n] of Object.entries(atEnd)) if (ids.has(id) && n > (out[id] ?? 0)) out[id] = n;
   return out;
 }
 

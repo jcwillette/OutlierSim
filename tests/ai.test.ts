@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { NavGrid, attachBots } from '../src/engine/ai/index.ts';
-import { Match, expandDefinition, initPhysics } from '../src/engine/sim/index.ts';
+import { BotBrain, NavGrid, attachBots } from '../src/engine/ai/index.ts';
+import { Match, expandDefinition, initPhysics, type GameDefinition } from '../src/engine/sim/index.ts';
 import { distToRegion } from '../src/engine/sim/math.ts';
 import { findGame } from '../src/games/index.ts';
 
@@ -299,5 +299,39 @@ describe('bot AI on the reference game', () => {
     attachBots(m, { partners: 'hard', opponents: 'easy', playerId: null });
     const res = m.runToEnd();
     expect(res.blue.score).toBeGreaterThan(res.red.score);
+  });
+});
+
+describe('shooter tags', () => {
+  /** The reference game with the all-round robot's shooter limited to `tags` (a copy: never mutate a definition). */
+  const tagged = (tags: string[]): GameDefinition => ({
+    ...ref,
+    archetypes: ref.archetypes.map((a) =>
+      a.id === 'allround' && a.shooter ? { ...a, shooter: { ...a.shooter, tags } } : a,
+    ),
+  });
+  /** Seconds robot 0 (all-round) spends on a shot plan, and its pieces scored. */
+  const play = (def: GameDefinition) => {
+    const m = new Match(def, { seed: 5, archetypes: { 0: 'allround' } });
+    attachBots(m, { partners: 'normal', opponents: 'normal', playerId: null });
+    const r = m.robots[0]!;
+    let shootSec = 0;
+    m.start();
+    while (!m.isOver) {
+      m.step();
+      const plan = r.controller instanceof BotBrain ? r.controller.currentPlan : null;
+      if (plan?.kind === 'shoot') shootSec += 1 / 60;
+    }
+    return { shootSec, scored: m.getResult().robots[0]!.piecesScored };
+  };
+
+  it("bots don't plan shots their shooter's tags forbid (the engine would refuse them)", () => {
+    expect(play(tagged(['no-such-target'])).shootSec).toBe(0);
+  });
+
+  it('bots still shoot at targets their tags allow', () => {
+    const { shootSec, scored } = play(tagged(['tower']));
+    expect(shootSec).toBeGreaterThan(0);
+    expect(scored).toBeGreaterThan(0);
   });
 });

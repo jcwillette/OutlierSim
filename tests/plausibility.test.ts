@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findGame } from '../src/games/index.ts';
-import { lineupsFor, pieceCeiling } from '../tools/plausibility.ts';
+import { endgameCounts, lineupsFor, pieceCeiling } from '../tools/plausibility.ts';
 
 describe('plausibility tool helpers', () => {
   const cu = findGame('2023-chargedup')!;
@@ -52,4 +52,26 @@ describe('plausibility tool, end to end', () => {
     expect(out).toMatch(/\| Typical qualification alliance \| normal \| \d+/);
     expect(out).toMatch(/^- (PASS|WARN) Difficulty|^- (PASS|WARN) Pieces/m);
   }, 120_000);
+});
+
+describe('endgame action counts', () => {
+  const ids = new Set(['dock', 'engage', 'sit']);
+  const entries = [
+    { source: 'dock.blue', alliance: 'blue', robotId: 0 }, // an auto dock, released at teleop
+    { source: 'engage.blue', alliance: 'blue', robotId: 1 },
+    { source: 'engage.red', alliance: 'red', robotId: 3 }, // the other alliance's
+    { source: 'link', alliance: 'blue', robotId: null }, // not an endgame action
+  ];
+
+  it('counts scored actions from the ledger, auto ones included', () => {
+    expect(endgameCounts(ids, entries, 'blue', { engage: 1 })).toEqual({ dock: 1, engage: 1 });
+  });
+
+  it('counts 0-point actions (which the ledger skips) from the end-of-match counts', () => {
+    expect(endgameCounts(ids, entries, 'blue', { engage: 1, sit: 2, other: 5 })).toEqual({
+      dock: 1,
+      engage: 1,
+      sit: 2,
+    });
+  });
 });

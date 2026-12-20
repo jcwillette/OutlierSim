@@ -4,6 +4,10 @@ Format: newest first. One entry per merged PR.
 
 ## Unreleased
 
+- **Fixes: bots respect shooter tags; plausibility counts 0-point endgame actions.** Both found during the 2012 rehearsal (ADR 0017); every registered game's matches are unchanged (`npm run bench -- --compare`, 30 of 30 identical).
+  - The bots' planner ignored a shooter's `tags`, so a bot could plan a shot the engine then refused and wait at its spot for the rest of the match (142 s of 150 in the new test). Piece valuation, shot options and the defenders' guess of an opponent's shot spot now use `shooterMayAim`, the same test as the engine's shot check and the audit. No current game limits a shooter by tags.
+  - `npm run plausibility` counted endgame actions from the score ledger only, which skips 0-point actions (a supported-but-not-balanced fallback, a bonus-only action), so it warned they were never completed. It now also reads the end-of-match counts.
+
 - **2012 Rebound Rumble, an isolated dress rehearsal** (owner request; ADR 0017; `src/games/2012-reboundrumble/`). Built as if 2012 were the coming season, from the 2012 manual, drawing FE-00035 and the rehearsal strategy brief; no 2012 match data. Quarantined: no engine, AI, tool or skill changes, and future builds must not use it as an example, a baseline or a lesson. Its simplifications (no ball loop, unlimited Inbound Slot, static Bridges, no per-match Coopertition agreement) are in its `SOURCES.md`.
 
 - **No more source limits: any source, any time period** (owner request; ADR 0016, superseding ADR 0004 and the source limits in ADR 0009, 0012, 0014 and 0015). The blind-build rule existed to stress-test the pipeline, and the 2023-2025 stress tests are done and recorded.
