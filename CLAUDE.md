@@ -22,9 +22,9 @@ npm test                             # all Vitest tests (unit + headless matches
 npx vitest run tests/smoke.test.ts   # single file
 npx vitest run -t "loads Rapier"     # single test by name
 npm run build                        # typecheck + production build to dist/
-npm run sim -- --game 0000-reference --matches 20 [--difficulty hard] [--archetypes a,b,c | --lineups a,b | --random] [--tuning t.json] [--json out.json]
-                                     # headless bot-vs-bot matches (~0.6-0.9 s each) -> score/RP/piece stats, win rates
-                                     # (--random deals robot types like the menu's random preset)
+npm run sim -- --game 0000-reference --matches 20 [--difficulty hard] [--archetypes a,b,c | --lineups a,b | --random] [--tuning t.json] [--json out.json] [--workers N]
+                                     # headless bot-vs-bot matches (~0.5-0.7 s each, on every core) -> score/RP/piece stats, win rates
+                                     # (--random deals robot types like the menu's random preset; --workers 1 runs in one thread)
 npm run bench [-- --game <id>] [--matches 6] [--json before.json | --compare before.json]
                                      # ms per match + a fingerprint of every match; --compare fails if any match changed (ADR 0006)
 npm run plausibility -- --game <id> [--matches 12] [--difficulties easy,normal,hard] [--lineups all|a,b] [--against <lineup>] [--md out.md]
@@ -37,6 +37,11 @@ npm run test:e2e                     # build + Playwright: every game loads, pla
 npm run calibrate -- --game <id> [--events 2024casj,...] [--matches 200] [--difficulty normal] [--lineups a,b] [--write | --dump]
                                      # compare sim (random robots) vs real TBA matches, whenever a season has any;
                                      # a spec with `season` uses every official event; --write refreshes CALIBRATION.md's table
+npm run new-game -- <year>-<slug> "<Game Name>"       # copy the template filled in, register it newest first, make work/<id>/ with the checklist
+npm run check -- --game <id> [--quick] [--e2e] [--workers N]
+                                     # one game's Step 4: typecheck, lint, its per-game tests (GAME=<id>), plausibility -> work/<id>/plausibility.md, [build + browser smoke test]
+GAME=<id>[,<id>] npx vitest run tests/games.test.ts tests/audit.test.ts tests/symmetry.test.ts   # the per-game tests for these games only
+node tests/e2e/smoke.cjs --game <id> # the browser smoke test for one game, on the last build
 tools/ingest-manual.sh <manual.pdf> <id> [--page N]   # -> work/<id>/manual/ (text per page, topic index, sheets, figures)
 tools/ingest-video.sh <video-file-or-URL> <id> [secs] # -> work/<id>/video/ (frames, scene changes, sheets, captions)
 ```
@@ -49,7 +54,7 @@ One generic engine plus one declarative module per game (ADR 0003). Check `docs/
 
 - `src/engine/sim/`: the headless, deterministic core.
   - Rapier physics at a fixed 60 Hz step, match clock and phases, scoring sensors, and a score ledger with a TBA-style breakdown.
-  - Step the physics with `stepWorld(world)` (`bodyState.ts`), not `world.step()`; it skips Rapier's per-step soft-body bookkeeping. `Robot` pose / velocity getters and `Piece.position` are cached per `bodyEpoch`, which advances on every step and every `RigidBody` mutator call (wrapped once in `bodyState.ts`), so setting a body directly (tests do) is always seen.
+  - Step the physics with `stepWorld(world)` (`bodyState.ts`), not `world.step()`; it calls the raw pipeline (no per-step soft-body bookkeeping) with `performance.now` swapped for a no-op, since Rapier times one stage per step. Read poses into the shared scratch vectors (`translation(SCRATCH_VEC)`, `Piece.x/y/z`) and write impulses and spin with `applyImpulse` / `setAngvel` from `bodyState.ts`, which skip the wrapper's per-call allocation. `Robot` pose / velocity getters and `Piece.position` are cached per `bodyEpoch`, which advances on every step and every `RigidBody` mutator call (wrapped once in `bodyState.ts`), so setting a body directly (tests do) is always seen. `tests/speed.test.ts` pins each of these to the plain Rapier call.
   - Rapier's world is not the field frame (`PhysicsFrame` in `frame.ts`, ADR 0007). It is centered on the field, so float32 rounds both halves alike, and on even seeds it is the field's mirror / rotation image (`MatchOptions.flipPhysics`), so Rapier's handedness favors neither end over a run. Read poses through `Robot` / `Piece` getters and move bodies with `setPosition` / `setVelocity` / `setYaw` (field coordinates). Raw `body` calls see physics coordinates; go through `match.physics` if you must use them.
   - **Must never import Three.js, the DOM, `ui/`, `input/` or `render/`.** ESLint `no-restricted-imports` enforces this for `sim/`, `ai/` and `games/`. That rule is what lets full matches run in Node for tests and calibration.
   - Fouls a game declares (`fouls.contact` protected-zone contact, `fouls.pinning`) are called by `Referee` (`referee.ts`) every tick of auto and teleop, on bumper contact (`robotGap` under `CONTACT_GAP`, 3 cm). A zone counts the opponent (`inside: 'intruder'`), the protected robot (`'protected'`) or either (`'either'`, 2024 G423 / G424: one call per contact). A pin also needs the pressed robot to be up against a wall, an element or another robot beyond it (read from Rapier's contacts, never changing them). ADR 0008. Only what can't be declared goes through `ctx.foul()` in `rules.ts`.
@@ -105,7 +110,8 @@ One generic engine plus one declarative module per game (ADR 0003). Check `docs/
   - `Session` calls `attachBots()` for the non-player robots. The player's robot can run a `BotBrain` during auto (the "auto routine" option).
   - Spectator mode (`Setup.mode === 'watch'`, `?watch=1`): `Session.player` is null and all six robots are bots. `CameraRig` uses `SPECTATOR_CAMERA_MODES`, starting on the sideline view. The followed robot gets the ring (`FieldView.highlight`), and `describeBot()` turns its `BotBrain.currentPlan` into HUD commentary. Playback speed scales `match.advance`.
   - The menu's alliance composition (preset, strategy, robot and role per slot) lives in `ui/lineup.ts` (DOM-free, unit-tested). Games offer presets via `GameDefinition.lineups`. Random slots deal from a shuffled deck, or, when any archetype declares `dealWeight`, a weighted draw without replacement (0 = never dealt); games without weights deal exactly as before.
-  - Win probability (spectator menu, ADR 0005): `ui/montecarlo.ts` (DOM-free, unit-tested) plays one `MonteCarloSpec` per seed (`runMatchup`) and aggregates (`summarize`, Wilson CI, margin histogram). `ui/montecarloPool.ts` (`MonteCarloRun`) fans seeds out to `ui/montecarlo.worker.ts` Web Workers. Random slots are dealt from `dealRng(seed)`, so `App.start(seed)` replays a sampled match-up exactly. `window.outlierSim.mc` is the latest run. Workers default to one per logical core (`defaultThreads`, max 16); `?threads=N` overrides it for measuring. `tools/alliances.ts` drives the same `runMatchup` from Node worker threads to compare many alliances on common seeds; each `MatchupSample` carries both alliances' score `breakdown`.
+  - Win probability (spectator menu, ADR 0005): `ui/montecarlo.ts` (DOM-free, unit-tested) plays one `MonteCarloSpec` per seed (`runMatchup`) and aggregates (`summarize`, Wilson CI, margin histogram). `ui/montecarloPool.ts` (`MonteCarloRun`) fans seeds out to `ui/montecarlo.worker.ts` Web Workers borrowed from the app's `MonteCarloPool`, which keeps them warm between runs (idle ones end after 90 s, all of them when a match starts; the spectator menu starts a few early). The worker loads Rapier at start and keeps the game's nav grid and shot spots while the `specKey` doesn't change; replies carry the run's `id`, so a stopped run's last match-up is ignored. A run can extend an earlier one (`prior` samples, `nextSeed`; the "Add N more" button) and can stop by a rule (`until`; the 'auto' count uses `preciseEnough`: blue's win chance known to ±`MC_PRECISION`, at least 50 match-ups, cap `MC_AUTO_CAP`). Random slots are dealt from `dealRng(seed)`, so `App.start(seed)` replays a sampled match-up exactly. `window.outlierSim.mc` is the latest run. Workers default to one per logical core (`defaultThreads`, max 16); `?threads=N` overrides it for measuring. `tools/alliances.ts` drives the same `runMatchup` from Node worker threads to compare many alliances on common seeds; each `MatchupSample` carries both alliances' score `breakdown`.
+  - The Node tools (`sim`, `calibrate` through `runSims`, `plausibility`, `alliances`) run their matches in `tools/pool.ts` worker threads: `runInWorkers(script, mark, jobs)` in the main thread, `serveJobs(mark, run, initPhysics)` at the script's top level. Results come back in job order, so a summary is the same however the work was split.
   - The menu's "Robot & field tuning" lives in `ui/tuning.ts` (DOM-free, unit-tested): per robot type and per human player station overrides in display units (ft, lb, s, %). `applyTuning(def, tuning)` returns a tuned copy of the definition, which `App.start` (and `npm run sim --tuning`) pass to `Match`. Explicit fault rates go in `RobotArchetype.faults` and override `faultRates()` (`sim/faults.ts`).
   - The HUD's indicator chips come from the game's `rules.ts` (`ctx.setIndicator`): keys starting `blue` / `red` sit on that alliance's side, and an `IndicatorStyle` highlights a live window (`active`) and drains a countdown bar (`until`, `span`). 2024 uses them to show what each NOTE scores right now (`showStatus`).
   - The HUD's context hints come from the `Match` query helpers: `placeOptions`, `shotOptions`, `availableEndgame`, `stationsFor`, `contactWarnings` (where touching an opponent would draw one of the game's declared contact fouls) and `pinCounts` (the referee's pin count, shown like a referee's hand count). The bot AI uses the first four.
@@ -136,7 +142,7 @@ One generic engine plus one declarative module per game (ADR 0003). Check `docs/
     - a goal that feeds the opponent's human player, who throws real ballistic pieces at their goal (`rules.ts` `spawnPiece`), valued by the bots at its net worth;
     - a "one robot across" foul called in `rules.ts` and kept by the bots (`oneAcrossLine`), and a goal surrounded by a protected zone (G427) with grown bot zones;
     - a shared bonus the alliances agree on (Coopertition, rolled per match in `rules.ts`), a set-bonus push only while it's in reach, drive-forward autos (`driveOut`), per-target line-ups (`alignScale`), and a whole-season `calibration.ts` that reads TBA's REEF end state.
-  - `src/games/_template/` is the typechecked starter, and `_template-calibration/` the opt-in calibration starter. Neither is registered.
+  - `src/games/_template/` is the typechecked starter (`npm run new-game` copies it with the id, year and name filled in and registers the result), and `_template-calibration/` the opt-in calibration starter. Neither is registered.
   - Every game is registered in `src/games/index.ts`.
 
 ### Conventions that span files
@@ -165,12 +171,12 @@ Run `npm run build`, then `npx vite preview --port 4173`. Drive it with Playwrig
 
 This is the project's main workflow. Use the `frc-game-from-manual` skill (`.claude/skills/frc-game-from-manual/`).
 
-- `SKILL.md` is the step-by-step pipeline: ingest, extraction checklist, write module, verify (manual-derived plausibility checks), ship, then compare with real matches and tune once the season has any.
+- `SKILL.md` is the step-by-step pipeline: ingest, extraction checklist, write module (`npm run new-game`), verify (`npm run check -- --game <id>`: the per-game tests for that game and the manual-derived plausibility checks), ship, then compare with real matches and tune once the season has any.
 - `extraction-checklist.md` is filled in before writing any code.
 - `mapping-cookbook.md` maps FRC mechanics onto the schema, `rules.ts` or a documented simplification.
 - `strategy-brief.md` is the format of the optional strategy brief the kickoff strategy analysis supplies (ADR 0015): game facts, quoted robot-to-robot rules, cycle math, seven robot tiers, roles, lineups, hidden levers and hypotheses, with every claim labeled by source, the season's own data (`[SEASON]`) included. It is the requirements document for the strategy specialist, too.
 - `robot-baselines.md` has the season-to-season robot tiers calibrated on 2023 (line-ups, auto routines, endgame success, reliability, difficulty), with how to carry them to a new game.
-- New games start from `cp -r src/games/_template src/games/<year>-<slug>`. The template is typechecked, so it can't drift from the schema.
+- New games start from `npm run new-game -- <year>-<slug> "<Game Name>"` (the template, filled in and registered). The template is typechecked, so it can't drift from the schema.
 
 Environment notes:
 

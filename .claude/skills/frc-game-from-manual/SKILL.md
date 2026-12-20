@@ -58,7 +58,7 @@ If a strategy brief is in `work/<id>/`, check the checklist against its sections
 
 ## Step 3: Write the module
 
-1. `cp -r src/games/_template src/games/<id>`. The template is typechecked in CI, so it always matches the schema. Fill in `definition.ts` from the checklist. Remember:
+1. `npm run new-game -- <id> "<Game Name>"` copies the template to `src/games/<id>/` with the id, year and name filled in, registers it first in `src/games/index.ts`, and puts the extraction checklist in `work/<id>/` if Step 2 hasn't. The template is typechecked in CI, so it always matches the schema. Fill in `definition.ts` from the checklist. Remember:
    - **Coordinates**: WPILib frame (meters, origin at the blue alliance wall corner, +X toward red, +Y left as seen from blue). Author **only the blue half**. Set `field.symmetry` to `'rotational'` or `'mirror'` to match the real field, and check the drawings rather than assuming by season. Ask which side of the field each alliance's scoring structures and loading zones sit on. 2023 (Charged Up) is **mirrored**: both alliances' grids are on the scoring-table side. 2024-style fields are mirrored too.
    - Mark anything that exists once (center-line pieces, shared elements) as `side: 'neutral'`.
    - Use the authoring helpers (`rect`, `poly`, `circle`, `cite`, `feet`, `IN`, `LB`) and keep the manual's own figures in the expressions (`feet(18, 0.5)`, `14.25 * IN`) so a reviewer can check them against the page.
@@ -81,21 +81,21 @@ If a strategy brief is in `work/<id>/`, check the checklist against its sections
    - A piece that blocks a goal until a robot clears it (2025 REEF ALGAE) gets `knockOff` and a `botStationValue` for what clearing it opens: real robots knocked most of them to the floor rather than scoring them.
    - A goal that feeds the opponent (2025's PROCESSOR fed the opposing HUMAN PLAYER's NET) gets a `botValue` of its net worth, the opponent's expected points included. A shared bonus both alliances must work for (Coopertition) is agreed per match, not always on; a set-bonus push (`botValue` toward an RP) should switch off when the alliance can't finish it in the time left.
    - **Real strategies the rules allow** get a role or a hint at kickoff: if pieces may be passed (check the launching rules), declare `passing` and a feeder role (`feeds: true`); if a loading area can be choked, a `defense: 'source'` role; offer them in lineups. 2024's blind build had none of these, and they were the strategies teams talked about all season. A strategy brief's sections J (hidden levers) and L (roles and alliance strategies) are the list to work through: model each lever and role, or name it under Simplifications and in `docs/ROADMAP.md`. Its section I says how bots should value each bonus (`botValue`, `botHold`, a per-match cooperation chance).
-7. Register the game in `src/games/index.ts`, newest first.
+7. The scaffolder registered the game in `src/games/index.ts`, newest first; check the comment above its entry says what it was built from.
 8. Fill in `SOURCES.md` with the manual revision and SHA-256 (and the strategy brief's revision, data-as-of date, season data used and SHA-256, if one was used), every value with its citation and confidence, the fouls with their quoted wording, Simplifications and Open questions (a brief's section O included). Say what each archetype number is based on: manual constraints, typical mechanism speeds, the tier baselines, the brief, or the season's real matches.
 
 ## Step 4: Verify
 
 ```bash
-npm run typecheck && npm run lint
-npx vitest run tests/games.test.ts tests/audit.test.ts tests/symmetry.test.ts
-npm run plausibility -- --game <id> --md work/<id>/plausibility.md
-npm run test:e2e                           # loads in a browser, no errors, screenshot in test-results/<id>.png
+npm run check -- --game <id> --quick       # while iterating: typecheck, lint, this game's tests, 6 matches at normal (~20 s)
+npm run check -- --game <id> --e2e         # before shipping: the full plausibility matrix too, then a build and the browser smoke test for this game
 ```
 
-- The per-game tests run for every registered game: valid definition, an idle match, bots score, every robot type drives, red's navigation is blue's mirror image, and **the audit**: every target, shot, station, endgame zone and staged piece can be used by a robot type that has the mechanism, from the start poses. An audit error names what the bots can't use and why (a place zone smaller than the robot, a shot no hood can make, a zone walled off, a piece inside an element). Fix the definition, not the bots.
+`check` is these steps, which can also be run one at a time: `npm run typecheck && npm run lint`, `GAME=<id> npx vitest run tests/games.test.ts tests/audit.test.ts tests/symmetry.test.ts`, `npm run plausibility -- --game <id> --md work/<id>/plausibility.md`, `npm run build && node tests/e2e/smoke.cjs --game <id>` (no errors in a browser, screenshot in `test-results/<id>.png`). Before the PR, run the whole suite once (`npm test`, `npm run test:e2e`): CI runs every game.
+
+- The per-game tests (for this game alone with `GAME=<id>`, otherwise for every registered game): valid definition, an idle match, bots score, every robot type drives, red's navigation is blue's mirror image, and **the audit**: every target, shot, station, endgame zone and staged piece can be used by a robot type that has the mechanism, from the start poses. An audit error names what the bots can't use and why (a place zone smaller than the robot, a shot no hood can make, a zone walled off, a piece inside an element). Fix the definition, not the bots.
 - **Validation warnings** (missing citations, odd sizes) usually point to extraction mistakes. Resolve them or justify them in SOURCES.md.
-- **`npm run plausibility`** runs validation, the audit, a piece ceiling from the definition, and every lineup against itself at easy / normal / hard in parallel workers (~1-2 min for 7 lineups on 4 cores; `--matches 6 --difficulties normal` for a quick look). Paste its table into `SOURCES.md`, plus the head-to-head table from `--against <typical lineup id> --difficulties normal` (how each preset fares against an ordinary alliance, which is what students pick lineups by). Read every WARN:
+- **`npm run plausibility`** runs validation, the audit, a piece ceiling from the definition, and every lineup against itself at easy / normal / hard in parallel workers (~1-2 min for 7 lineups on 4 cores; `--matches 6 --difficulties normal`, which `check --quick` uses, for a quick look). Paste its table into `SOURCES.md`, plus the head-to-head table from `--against <typical lineup id> --difficulties normal` (how each preset fares against an ordinary alliance, which is what students pick lineups by). Read every WARN:
   - **Difficulty ordering**: easy < normal < hard on total score.
   - **Bonus-RP rates**: the GDC sets the thresholds as stretch goals. If `normal` bots reach one in most matches, the archetypes are probably too strong or the threshold was misread. 2023's real rates were 14 % and 52 % at in-season events. Report the rates; once the season has real matches, compare them with the real rates.
   - **Piece ceiling**: pieces available (preload, staged, human player supply) against target capacity. Counts must be above 0 and well below it.
@@ -121,7 +121,7 @@ When time matters most, build in this order and ship after step 4, then iterate:
 1. Timing, field size and symmetry, the scoring table, pieces and staging (an hour with the manual open).
 2. Zones, scoring targets (place zones and apertures), stations, the main endgame action, start poses.
 3. One all-rounder archetype and one kitbot, each from `drivetrain.ts`.
-4. `npm run typecheck && npx vitest run tests/games.test.ts tests/audit.test.ts` and `npm run plausibility -- --game <id> --matches 6 --difficulties normal`. Fix audit errors first. Ship.
+4. `npm run check -- --game <id> --quick` (typecheck, lint, this game's tests, 6 matches at normal). Fix audit errors first. Ship.
 5. Then: declared fouls, `rules.ts` mechanics (list the skipped ones under Simplifications), the remaining archetypes, lineups, the full plausibility run, the visual check.
 6. When the strategy brief's drop 1 (sections A-D) arrives, cross-check the extraction against it. When drop 2 arrives (day 3-5), rebuild the archetypes, roles, lineups and bot valuation from it in a follow-up PR, run its hypotheses, and send back `strategy-results.md`.
 
