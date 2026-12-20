@@ -472,7 +472,11 @@ export interface MatchResult {
 let rapierReady: Promise<void> | null = null;
 /** Must be awaited once before constructing a Match (browser and Node). */
 export function initPhysics(): Promise<void> {
-  rapierReady ??= RAPIER.init();
+  // A failed load (offline, a blocked fetch) is forgotten, so the next call tries again.
+  rapierReady ??= RAPIER.init().catch((e: unknown) => {
+    rapierReady = null;
+    throw e;
+  });
   return rapierReady;
 }
 
