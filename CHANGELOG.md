@@ -4,6 +4,8 @@ Format: newest first. One entry per merged PR.
 
 ## Unreleased
 
+- **2012 Rebound Rumble, an isolated dress rehearsal** (owner request; ADR 0017; `src/games/2012-reboundrumble/`). Built as if 2012 were the coming season, from the 2012 manual, drawing FE-00035 and the rehearsal strategy brief; no 2012 match data. Quarantined: no engine, AI, tool or skill changes, and future builds must not use it as an example, a baseline or a lesson. Its simplifications (no ball loop, unlimited Inbound Slot, static Bridges, no per-match Coopertition agreement) are in its `SOURCES.md`.
+
 - **No more source limits: any source, any time period** (owner request; ADR 0016, superseding ADR 0004 and the source limits in ADR 0009, 0012, 0014 and 0015). The blind-build rule existed to stress-test the pipeline, and the 2023-2025 stress tests are done and recorded.
   - Builds may use the season's own matches (TBA, Statbotics, match13, scouting, match video), Chief Delphi, build blogs, robot reveals and remembered results.
   - The calibrated baselines apply to any season, earlier ones included.

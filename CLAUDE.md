@@ -10,6 +10,8 @@ OutlierSim turns an FRC game manual (PDF) and game reveal video into a 3D, singl
 
 The 2023, 2024 and 2025 builds were blind stress tests (ADR 0004, 0013), later calibrated to their real seasons (ADR 0009, 0012, 0014; `src/games/<id>/CALIBRATION.md`, each with the blind build's error). The tuned tiers and what carried over between seasons are the skill's season-to-season baselines (`.claude/skills/frc-game-from-manual/robot-baselines.md`), general knowledge for any season.
 
+**Ignore 2012.** `src/games/2012-reboundrumble/` is an isolated kickoff-day dress rehearsal (ADR 0017). Don't use it as a worked example, a baseline or a lesson for any other season, and don't change the engine, the AI, the tools or the skill for it.
+
 ## Commands
 
 ```bash

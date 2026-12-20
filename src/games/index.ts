@@ -3,6 +3,7 @@ import type { GameDefinition } from '../engine/sim/types.ts';
 import { definition as reference } from './0000-reference/definition.ts';
 import { calibration as chargedUp2023Calibration } from './2023-chargedup/calibration.ts';
 import { definition as chargedUp2023 } from './2023-chargedup/definition.ts';
+import { definition as reboundRumble2012 } from './2012-reboundrumble/definition.ts';
 import { calibration as crescendo2024Calibration } from './2024-crescendo/calibration.ts';
 import { definition as crescendo2024 } from './2024-crescendo/definition.ts';
 import { calibration as reefscape2025Calibration } from './2025-reefscape/calibration.ts';
@@ -29,6 +30,9 @@ export const GAMES: GameEntry[] = [
   { definition: crescendo2024, calibration: crescendo2024Calibration },
   // The owner asked for a real-match comparison of 2023 (ADR 0004): see its CALIBRATION.md.
   { definition: chargedUp2023, calibration: chargedUp2023Calibration },
+  // An isolated kickoff-day dress rehearsal (ADR 0017): uses only existing engine features, and is
+  // never an example or a lesson for other seasons. See its SOURCES.md.
+  { definition: reboundRumble2012 },
   { definition: reference, hidden: false },
 ];
 
