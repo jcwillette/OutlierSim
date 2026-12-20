@@ -8,8 +8,10 @@
  *   [--strategy balanced|max-cycles|early-endgame|aggressive]  (both alliances, unless a preset sets one)
  *   [--perfect]                              (no breakdowns or power losses)
  *   [--tuning tuning.json]                   (robot / station overrides, the menu's GameTuning format)
+ *   [--workers N]                            (worker threads; default every core up to 16, 1 runs inline)
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { isMainThread } from 'node:worker_threads';
 import { attachBots, type Difficulty } from '../src/engine/ai/bot.ts';
 import {
   Match,
@@ -19,10 +21,12 @@ import {
   type MatchResult,
   type RobotRole,
 } from '../src/engine/sim/index.ts';
+import type { GameDefinition } from '../src/engine/sim/types.ts';
 import { GAMES, findGame } from '../src/games/index.ts';
 import { defaultLineup, resolveLineup } from '../src/ui/lineup.ts';
 import { dealRng } from '../src/ui/montecarlo.ts';
 import { applyTuning } from '../src/ui/tuning.ts';
+import { defaultWorkers, runInWorkers, serveJobs } from './pool.ts';
 
 function arg(name: string, fallback?: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -61,6 +65,58 @@ const summarize = (xs: number[]) => {
   return { mean: +mean.toFixed(2), sd: +sd.toFixed(2), min: Math.min(...xs), max: Math.max(...xs) };
 };
 
+type SimOptions = Parameters<typeof runSims>[2] & object;
+
+/** One bot-vs-bot match of `runSims`' setup. */
+function playMatch(def: GameDefinition, opts: SimOptions, seed: number): MatchResult {
+  const difficulty = opts.difficulty ?? 'normal';
+  const archetypes: Record<number, string> = {};
+  opts.archetypes?.forEach((a, k) => {
+    archetypes[k] = a;
+    archetypes[k + 3] = a;
+  });
+  const roles: Record<number, RobotRole> = {};
+  const strategies: Partial<Record<'blue' | 'red', AllianceStrategy>> = {};
+  opts.lineups?.forEach((id, side) => {
+    const lineup = def.lineups?.find((l) => l.id === id);
+    if (!lineup)
+      throw new Error(`Unknown lineup '${id}'. Known: ${(def.lineups ?? []).map((l) => l.id).join(', ')}`);
+    lineup.robots.forEach((slot, k) => {
+      archetypes[side * 3 + k] = slot.archetype;
+      if (slot.role) roles[side * 3 + k] = slot.role;
+    });
+    if (lineup.strategy) strategies[side === 0 ? 'blue' : 'red'] = lineup.strategy;
+  });
+  if (opts.random) {
+    const dealt = resolveLineup(def, defaultLineup(), null, dealRng(seed));
+    Object.assign(archetypes, dealt.archetypes);
+    Object.assign(roles, dealt.roles);
+  }
+  for (const a of ['blue', 'red'] as const) strategies[a] ??= opts.strategy ?? 'balanced';
+  const m = new Match(def, { seed, archetypes, breakdowns: opts.breakdowns ?? true });
+  attachBots(m, { partners: difficulty, opponents: difficulty, playerId: null, roles, strategies });
+  return m.runToEnd();
+}
+
+interface SimJob {
+  gameId: string;
+  opts: SimOptions;
+  seeds: number[];
+}
+
+/** Set in `workerData` by `runSims`, so only its own workers run jobs (not test runners). */
+const WORKER_MARK = 'outliersim-sim';
+
+serveJobs<SimJob, MatchResult[]>(
+  WORKER_MARK,
+  (job) => {
+    const base = findGame(job.gameId)!;
+    const def = job.opts.tuning ? applyTuning(base, job.opts.tuning) : base;
+    return job.seeds.map((seed) => playMatch(def, job.opts, seed));
+  },
+  initPhysics,
+);
+
 export async function runSims(
   gameId: string,
   matches: number,
@@ -80,6 +136,8 @@ export async function runSims(
     breakdowns?: boolean;
     /** Robot-type / station overrides (`GameTuning`, display units). */
     tuning?: unknown;
+    /** Worker threads (default every core up to 16). 1 plays the matches in this thread. */
+    workers?: number;
   } = {},
 ): Promise<{ summary: SimSummary; results: MatchResult[] }> {
   await initPhysics();
@@ -88,36 +146,24 @@ export async function runSims(
     throw new Error(`Unknown game '${gameId}'. Known: ${GAMES.map((g) => g.definition.id).join(', ')}`);
   const def = opts.tuning ? applyTuning(found, opts.tuning) : found;
   const difficulty = opts.difficulty ?? 'normal';
-  const results: MatchResult[] = [];
   const t0 = performance.now();
-  for (let i = 0; i < matches; i++) {
-    const archetypes: Record<number, string> = {};
-    opts.archetypes?.forEach((a, k) => {
-      archetypes[k] = a;
-      archetypes[k + 3] = a;
+  const seeds = Array.from({ length: matches }, (_, i) => (opts.seed ?? 1) + i);
+  const workers = Math.max(1, Math.min(opts.workers ?? defaultWorkers(), Math.ceil(matches / 2)));
+  let results: MatchResult[];
+  if (workers <= 1) {
+    results = seeds.map((seed) => playMatch(def, opts, seed));
+  } else {
+    // Jobs of a few seeds each, so every worker stays busy to the end. Results come back in seed
+    // order, so the summary is the same however the work was split.
+    const chunk = Math.max(1, Math.min(10, Math.ceil(matches / (workers * 3))));
+    const jobs: SimJob[] = [];
+    for (let i = 0; i < seeds.length; i += chunk)
+      jobs.push({ gameId, opts: { ...opts, workers: 1 }, seeds: seeds.slice(i, i + chunk) });
+    const got = await runInWorkers<SimJob, MatchResult[]>(new URL(import.meta.url), WORKER_MARK, jobs, {
+      workers,
+      size: (job) => job.seeds.length,
     });
-    const roles: Record<number, RobotRole> = {};
-    const strategies: Partial<Record<'blue' | 'red', AllianceStrategy>> = {};
-    opts.lineups?.forEach((id, side) => {
-      const lineup = def.lineups?.find((l) => l.id === id);
-      if (!lineup)
-        throw new Error(`Unknown lineup '${id}'. Known: ${(def.lineups ?? []).map((l) => l.id).join(', ')}`);
-      lineup.robots.forEach((slot, k) => {
-        archetypes[side * 3 + k] = slot.archetype;
-        if (slot.role) roles[side * 3 + k] = slot.role;
-      });
-      if (lineup.strategy) strategies[side === 0 ? 'blue' : 'red'] = lineup.strategy;
-    });
-    const seed = (opts.seed ?? 1) + i;
-    if (opts.random) {
-      const dealt = resolveLineup(def, defaultLineup(), null, dealRng(seed));
-      Object.assign(archetypes, dealt.archetypes);
-      Object.assign(roles, dealt.roles);
-    }
-    for (const a of ['blue', 'red'] as const) strategies[a] ??= opts.strategy ?? 'balanced';
-    const m = new Match(def, { seed, archetypes, breakdowns: opts.breakdowns ?? true });
-    attachBots(m, { partners: difficulty, opponents: difficulty, playerId: null, roles, strategies });
-    results.push(m.runToEnd());
+    results = got.flat();
   }
   // Each alliance-match is one sample (both alliances play the same game).
   const sides = results.flatMap((r) => [r.blue, r.red]);
@@ -204,6 +250,7 @@ async function main() {
     ...(arg('strategy') ? { strategy: arg('strategy') as AllianceStrategy } : {}),
     breakdowns: !process.argv.includes('--perfect'),
     ...(arg('tuning') ? { tuning: JSON.parse(readFileSync(arg('tuning')!, 'utf8')) as unknown } : {}),
+    ...(arg('workers') ? { workers: Number(arg('workers')) } : {}),
   });
   const json = arg('json');
   if (json) writeFileSync(json, JSON.stringify(summary, null, 2));
@@ -234,4 +281,4 @@ async function main() {
   );
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) void main();
+if (isMainThread && import.meta.url === `file://${process.argv[1]}`) void main();

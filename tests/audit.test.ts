@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { auditDefinition } from '../src/engine/ai/audit.ts';
 import type { GameDefinition } from '../src/engine/sim/types.ts';
-import { GAMES } from '../src/games/index.ts';
+import { gamesUnderTest } from './fixtures/games.ts';
 import { miniGame } from './fixtures/mini-game.ts';
 
 /** The static "can the bots play this?" audit catches the usual kickoff-build geometry mistakes. */
@@ -11,7 +11,7 @@ const errors = (def: GameDefinition) =>
     .filter((i) => i.level === 'error')
     .map((i) => `${i.subject}: ${i.message}`);
 
-describe.each(GAMES.map((g) => [g.definition.id, g.definition] as const))('audit of %s', (_id, def) => {
+describe.each(gamesUnderTest())('audit of %s', (_id, def) => {
   it('finds nothing the bots could not use', () => {
     expect(errors(def)).toEqual([]);
   });

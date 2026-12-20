@@ -9,7 +9,8 @@ import {
 import { Match, PhysicsFrame, expandDefinition, initPhysics } from '../src/engine/sim/index.ts';
 import { eulerToQuat, makeRng, rotateVec, wrapAngle } from '../src/engine/sim/math.ts';
 import type { GameDefinition, Region2D, Vec2 } from '../src/engine/sim/types.ts';
-import { GAMES, findGame } from '../src/games/index.ts';
+import { findGame } from '../src/games/index.ts';
+import { gamesUnderTest } from './fixtures/games.ts';
 
 /**
  * Blue and red must play the same game (ADR 0007). Every match puts blue at the low-x end, so any
@@ -30,110 +31,104 @@ const flipper = (def: GameDefinition) => {
 /** The nav grid inflations the bots use (one per robot size). */
 const inflations = (def: GameDefinition) => [...new Set(def.archetypes.map((a) => navInflation(a.frame)))];
 
-describe.each(GAMES.map((g) => [g.definition.id, g.definition] as const))(
-  'alliance symmetry of navigation: %s',
-  (_id, def) => {
-    const game = expandDefinition(def);
+describe.each(gamesUnderTest())('alliance symmetry of navigation: %s', (_id, def) => {
+  const game = expandDefinition(def);
+  const flip = flipper(def);
+  const { length: L, width: W } = def.field;
+  const zones = (a: 'blue' | 'red'): Region2D[] =>
+    game.zones.filter((z) => z.alliance === a).map((z) => z.region);
+  const close = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-9;
+
+  it.each(inflations(def))('red plans the exact image of blue (inflation %s m)', (inflate) => {
+    const blue = new AllianceNav(game, inflate, 'blue');
+    const red = new AllianceNav(game, inflate, 'red');
+    const rand = makeRng(17);
+    const pt = () => ({ x: rand() * L, y: rand() * W });
+    for (let i = 0; i < 4000; i++) {
+      const p = pt();
+      expect(red.isFree(flip(p))).toBe(blue.isFree(p));
+      expect(red.isSlow(flip(p))).toBe(blue.isSlow(p));
+      expect(close(flip(red.nearestFree(flip(p))), blue.nearestFree(p))).toBe(true);
+    }
+    // Paths with each alliance's penalty zones (the opponent's) and parked robots.
+    for (let i = 0; i < 150; i++) {
+      const a = pt();
+      const b = pt();
+      const avoid: DynamicObstacle[] = [{ ...pt(), radius: 0.45 }];
+      const pb = blue.findPath(a, b, avoid, { key: 'opponent', regions: zones('red') });
+      const pr = red.findPath(
+        flip(a),
+        flip(b),
+        avoid.map((o) => ({ ...flip(o), radius: o.radius })),
+        { key: 'opponent', regions: zones('blue') },
+      );
+      expect(pr.length).toBe(pb.length);
+      pb.forEach((q, k) => expect(close(flip(pr[k]!), q)).toBe(true));
+    }
+  });
+});
+
+describe.each(gamesUnderTest())('alliance symmetry of the opening seconds: %s', (_id, def) => {
+  it.each([false, true])('with fixed randomness, red mirrors blue (flipped physics: %s)', (flipPhysics) => {
     const flip = flipper(def);
-    const { length: L, width: W } = def.field;
-    const zones = (a: 'blue' | 'red'): Region2D[] =>
-      game.zones.filter((z) => z.alliance === a).map((z) => z.region);
-    const close = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-9;
-
-    it.each(inflations(def))('red plans the exact image of blue (inflation %s m)', (inflate) => {
-      const blue = new AllianceNav(game, inflate, 'blue');
-      const red = new AllianceNav(game, inflate, 'red');
-      const rand = makeRng(17);
-      const pt = () => ({ x: rand() * L, y: rand() * W });
-      for (let i = 0; i < 4000; i++) {
-        const p = pt();
-        expect(red.isFree(flip(p))).toBe(blue.isFree(p));
-        expect(red.isSlow(flip(p))).toBe(blue.isSlow(p));
-        expect(close(flip(red.nearestFree(flip(p))), blue.nearestFree(p))).toBe(true);
-      }
-      // Paths with each alliance's penalty zones (the opponent's) and parked robots.
-      for (let i = 0; i < 150; i++) {
-        const a = pt();
-        const b = pt();
-        const avoid: DynamicObstacle[] = [{ ...pt(), radius: 0.45 }];
-        const pb = blue.findPath(a, b, avoid, { key: 'opponent', regions: zones('red') });
-        const pr = red.findPath(
-          flip(a),
-          flip(b),
-          avoid.map((o) => ({ ...flip(o), radius: o.radius })),
-          { key: 'opponent', regions: zones('blue') },
-        );
-        expect(pr.length).toBe(pb.length);
-        pb.forEach((q, k) => expect(close(flip(pr[k]!), q)).toBe(true));
-      }
-    });
-  },
-);
-
-describe.each(GAMES.map((g) => [g.definition.id, g.definition] as const))(
-  'alliance symmetry of the opening seconds: %s',
-  (_id, def) => {
-    it.each([false, true])('with fixed randomness, red mirrors blue (flipped physics: %s)', (flipPhysics) => {
-      const flip = flipper(def);
-      const flipYaw = (y: number) => (def.field.symmetry === 'mirror' ? Math.PI - y : y + Math.PI);
-      const m = new Match(def, { seed: 1, flipPhysics });
-      (m as unknown as { random: () => number }).random = () => 0.5;
-      const brains = attachBots(m, { partners: 'hard', opponents: 'hard', playerId: null });
-      m.start();
-      let maxPos = 0;
-      let maxYaw = 0;
-      /** Pairs that went after a loose piece: they steer by where it lies now (see below). */
-      const chased = new Set<number>();
-      /**
-       * Pairs that have touched a field element or wall from the side (a corner clipping the REEF
-       * while turning, 2025): Rapier's contacts aren't mirror-exact either, so from then on they're
-       * compared by plan, not position.
-       */
-      const touched = new Set<number>();
-      const touchesElement = (r: (typeof m.robots)[number]) => {
-        const own = r.body.collider(0);
-        let hit = false;
-        m.world.contactPairsWith(own, (other) => {
-          const body = other.parent();
-          if (hit || !body || !body.isFixed()) return;
-          m.world.contactPair(own, other, (manifold) => {
-            if (manifold.numContacts() > 0 && Math.abs(manifold.normal().z) < 0.7) hit = true;
-          });
+    const flipYaw = (y: number) => (def.field.symmetry === 'mirror' ? Math.PI - y : y + Math.PI);
+    const m = new Match(def, { seed: 1, flipPhysics });
+    (m as unknown as { random: () => number }).random = () => 0.5;
+    const brains = attachBots(m, { partners: 'hard', opponents: 'hard', playerId: null });
+    m.start();
+    let maxPos = 0;
+    let maxYaw = 0;
+    /** Pairs that went after a loose piece: they steer by where it lies now (see below). */
+    const chased = new Set<number>();
+    /**
+     * Pairs that have touched a field element or wall from the side (a corner clipping the REEF
+     * while turning, 2025): Rapier's contacts aren't mirror-exact either, so from then on they're
+     * compared by plan, not position.
+     */
+    const touched = new Set<number>();
+    const touchesElement = (r: (typeof m.robots)[number]) => {
+      const own = r.body.collider(0);
+      let hit = false;
+      m.world.contactPairsWith(own, (other) => {
+        const body = other.parent();
+        if (hit || !body || !body.isFixed()) return;
+        m.world.contactPair(own, other, (manifold) => {
+          if (manifold.numContacts() > 0 && Math.abs(manifold.normal().z) < 0.7) hit = true;
         });
-        return hit;
-      };
-      // Before pieces start flying or bouncing off robots (Rapier's solver isn't mirror-exact). A
-      // piece resting on the carpet isn't mirror-exact either (a cylinder settles a few micrometers
-      // differently on each half), so a robot chasing one stops being compared by position.
-      while (m.time < 1.5) {
-        m.step();
-        for (let i = 0; i < 3; i++) {
-          const b = m.robots[i]!;
-          const r = m.robots[i + 3]!;
-          const rp = flip(r);
-          const pb = brains.get(i)!.currentPlan as unknown as Record<string, unknown>;
-          const pr = brains.get(i + 3)!.currentPlan as unknown as Record<string, unknown>;
-          if (pb.kind === 'acquire') chased.add(i);
-          if (touchesElement(b) || touchesElement(r)) touched.add(i);
-          if (!chased.has(i) && !touched.has(i)) {
-            maxPos = Math.max(maxPos, Math.hypot(b.x - rp.x, b.y - rp.y));
-            maxYaw = Math.max(maxYaw, Math.abs(wrapAngle(b.yaw - flipYaw(r.yaw))));
-          }
-          const id = (p: Record<string, unknown>) =>
-            String(p.targetId ?? p.stationId ?? p.actionId ?? '').replace(/\.(blue|red)$/, '');
-          expect(`${pr.kind}:${id(pr)}`).toBe(`${pb.kind}:${id(pb)}`);
-          if (pb.point && pb.kind !== 'acquire') {
-            const q = flip(pr.point as Vec2);
-            const d = Math.hypot(q.x - (pb.point as Vec2).x, q.y - (pb.point as Vec2).y);
-            expect(d).toBeLessThan(1e-9);
-          }
+      });
+      return hit;
+    };
+    // Before pieces start flying or bouncing off robots (Rapier's solver isn't mirror-exact). A
+    // piece resting on the carpet isn't mirror-exact either (a cylinder settles a few micrometers
+    // differently on each half), so a robot chasing one stops being compared by position.
+    while (m.time < 1.5) {
+      m.step();
+      for (let i = 0; i < 3; i++) {
+        const b = m.robots[i]!;
+        const r = m.robots[i + 3]!;
+        const rp = flip(r);
+        const pb = brains.get(i)!.currentPlan as unknown as Record<string, unknown>;
+        const pr = brains.get(i + 3)!.currentPlan as unknown as Record<string, unknown>;
+        if (pb.kind === 'acquire') chased.add(i);
+        if (touchesElement(b) || touchesElement(r)) touched.add(i);
+        if (!chased.has(i) && !touched.has(i)) {
+          maxPos = Math.max(maxPos, Math.hypot(b.x - rp.x, b.y - rp.y));
+          maxYaw = Math.max(maxYaw, Math.abs(wrapAngle(b.yaw - flipYaw(r.yaw))));
+        }
+        const id = (p: Record<string, unknown>) =>
+          String(p.targetId ?? p.stationId ?? p.actionId ?? '').replace(/\.(blue|red)$/, '');
+        expect(`${pr.kind}:${id(pr)}`).toBe(`${pb.kind}:${id(pb)}`);
+        if (pb.point && pb.kind !== 'acquire') {
+          const q = flip(pr.point as Vec2);
+          const d = Math.hypot(q.x - (pb.point as Vec2).x, q.y - (pb.point as Vec2).y);
+          expect(d).toBeLessThan(1e-9);
         }
       }
-      expect(maxPos).toBeLessThan(1e-7);
-      expect(maxYaw).toBeLessThan(1e-4);
-    });
-  },
-);
+    }
+    expect(maxPos).toBeLessThan(1e-7);
+    expect(maxYaw).toBeLessThan(1e-4);
+  });
+});
 
 describe('alliance symmetry of a whole match (2023 Charged Up)', () => {
   const base = findGame('2023-chargedup')!;

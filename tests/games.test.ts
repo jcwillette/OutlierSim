@@ -2,12 +2,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { attachBots } from '../src/engine/ai/index.ts';
 import { IDLE, Match, initPhysics, validateDefinition } from '../src/engine/sim/index.ts';
 import { GAMES } from '../src/games/index.ts';
+import { gamesUnderTest } from './fixtures/games.ts';
 
 beforeAll(async () => {
   await initPhysics();
 });
 
-describe.each(GAMES.map((g) => [g.definition.id, g.definition] as const))('game %s', (id, def) => {
+describe.each(gamesUnderTest())('game %s', (id, def) => {
   it('has a valid definition with no errors', () => {
     const errors = validateDefinition(def).filter((i) => i.level === 'error');
     expect(errors).toEqual([]);

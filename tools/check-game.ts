@@ -1,0 +1,97 @@
+/**
+ * The skill's Step 4 for one game, in one command:
+ *
+ *   npm run check -- --game <id> [--quick] [--e2e] [--workers N]
+ *
+ * 1. `tsc --noEmit` and ESLint on the game's folder;
+ * 2. the per-game tests for that game only (`GAME=<id>`: valid definition, idle match, bots
+ *    score, every robot type drives, the bots' geometry audit, blue / red symmetry);
+ * 3. `npm run plausibility` for it, written to `work/<id>/plausibility.md` (`--quick`: 6 matches at
+ *    normal, about half a minute; otherwise 12 at easy / normal / hard);
+ * 4. with `--e2e`: a production build and the browser smoke test for that game alone.
+ *
+ * Stops at the first failing step and exits with its code.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
+import { GAMES } from '../src/games/index.ts';
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+const flag = (name: string) => process.argv.includes(`--${name}`);
+
+function main() {
+  const id = arg('game');
+  if (!id) {
+    console.error(
+      `usage: npm run check -- --game <id> [--quick] [--e2e]\nRegistered: ${GAMES.map((g) => g.definition.id).join(', ')}`,
+    );
+    process.exit(2);
+  }
+  if (!GAMES.some((g) => g.definition.id === id)) {
+    console.error(
+      `Unknown game '${id}'. Register it in src/games/index.ts (npm run new-game does). Registered: ${GAMES.map((g) => g.definition.id).join(', ')}`,
+    );
+    process.exit(2);
+  }
+  const quick = flag('quick');
+  const workers = arg('workers');
+  const tsx = ['node_modules/.bin/tsx'];
+  const steps: Array<{ name: string; cmd: string[]; env?: Record<string, string> }> = [
+    { name: 'typecheck', cmd: ['node_modules/.bin/tsc', '--noEmit'] },
+    { name: 'lint', cmd: ['node_modules/.bin/eslint', `src/games/${id}`] },
+    {
+      name: `per-game tests (GAME=${id})`,
+      cmd: [
+        'node_modules/.bin/vitest',
+        'run',
+        'tests/games.test.ts',
+        'tests/audit.test.ts',
+        'tests/symmetry.test.ts',
+      ],
+      env: { GAME: id },
+    },
+    {
+      name: quick ? 'plausibility (quick)' : 'plausibility',
+      cmd: [
+        ...tsx,
+        'tools/plausibility.ts',
+        '--game',
+        id,
+        ...(quick ? ['--matches', '6', '--difficulties', 'normal'] : []),
+        ...(workers ? ['--workers', workers] : []),
+        '--md',
+        `work/${id}/plausibility.md`,
+      ],
+    },
+  ];
+  if (flag('e2e')) {
+    steps.push({ name: 'build', cmd: ['node_modules/.bin/vite', 'build'] });
+    steps.push({ name: 'browser smoke test', cmd: ['node', 'tests/e2e/smoke.cjs', '--game', id] });
+  }
+  if (!existsSync(`work/${id}`)) mkdirSync(`work/${id}`, { recursive: true });
+  const t0 = performance.now();
+  const times: string[] = [];
+  for (const step of steps) {
+    const t = performance.now();
+    console.log(`\n== ${step.name}: ${step.cmd.join(' ')}`);
+    const r = spawnSync(step.cmd[0]!, step.cmd.slice(1), {
+      stdio: 'inherit',
+      env: { ...process.env, ...step.env },
+    });
+    const secs = ((performance.now() - t) / 1000).toFixed(1);
+    if (r.status !== 0) {
+      console.error(`\nFAILED at ${step.name} after ${secs} s (exit ${r.status ?? r.signal}).`);
+      process.exit(r.status ?? 1);
+    }
+    times.push(`${step.name} ${secs} s`);
+  }
+  console.log(
+    `\nAll checks passed for ${id} in ${((performance.now() - t0) / 1000).toFixed(0)} s: ${times.join(', ')}.`,
+  );
+  console.log(`Plausibility report: work/${id}/plausibility.md`);
+}
+
+main();

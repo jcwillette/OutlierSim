@@ -24,12 +24,12 @@
  * auto / teleop / endgame / foul points.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
-import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { isMainThread } from 'node:worker_threads';
 import type { Difficulty } from '../src/engine/ai/bot.ts';
 import { initPhysics } from '../src/engine/sim/index.ts';
 import type { Alliance, AllianceStrategy, GameDefinition, RobotRole } from '../src/engine/sim/types.ts';
 import { GAMES, findGame } from '../src/games/index.ts';
+import { defaultWorkers, runInWorkers, serveJobs } from './pool.ts';
 import { STRATEGIES, applyPreset, type AllianceChoice, type LineupChoice } from '../src/ui/lineup.ts';
 import { runMatchup, wilson, type MatchupSample, type MonteCarloSpec } from '../src/ui/montecarlo.ts';
 
@@ -177,15 +177,7 @@ function runJob(job: Job): JobResult {
 /** Set in `workerData` by `main`, so only this tool's own workers run jobs (not test runners). */
 const WORKER_MARK = 'outliersim-alliances';
 
-if (!isMainThread && (workerData as { mark?: string } | null)?.mark === WORKER_MARK) {
-  void initPhysics().then(() => {
-    parentPort!.on('message', (job: Job | null) => {
-      if (!job) process.exit(0);
-      parentPort!.postMessage(runJob(job));
-    });
-    parentPort!.postMessage('ready');
-  });
-}
+serveJobs<Job, JobResult>(WORKER_MARK, runJob, initPhysics);
 
 // ------------------------------------------------------------------ report
 
@@ -282,7 +274,7 @@ async function main(): Promise<void> {
       ? vsText.split(',')
       : [vsText];
   const fields = fieldTexts.filter((t) => t.trim()).map((t) => parseSetup(def, t));
-  const workers = Math.max(1, Number(arg('workers') ?? Math.min(16, availableParallelism())));
+  const workers = Math.max(1, Number(arg('workers') ?? defaultWorkers()));
   const seeds = Array.from({ length: matches }, (_, k) => first + k);
 
   // Jobs of ~10 matches so every worker stays busy to the end.
@@ -299,42 +291,21 @@ async function main(): Promise<void> {
   const total = candidates.length * fields.length * matches;
   const t0 = performance.now();
   const results = new Map<string, Outcome[]>();
-  let next = 0;
-  let done = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(workers, jobs.length) }, async () => {
-      const w = new Worker(new URL(import.meta.url), { workerData: { mark: WORKER_MARK } });
-      // One error listener for the worker's life; each reply settles the job waiting on it.
-      let waiting: { resolve: (r: JobResult) => void; reject: (e: unknown) => void } | null = null;
-      let failed: unknown = null;
-      w.on('error', (e) => {
-        failed = e;
-        waiting?.reject(e);
-      });
-      await new Promise<void>((resolve, reject) => {
-        w.once('message', () => resolve());
-        w.once('error', reject);
-      });
-      while (next < jobs.length) {
-        if (failed) throw failed;
-        const job = jobs[next++]!;
-        const got = await new Promise<JobResult>((resolve, reject) => {
-          waiting = { resolve, reject };
-          w.once('message', resolve);
-          w.postMessage(job);
-        });
-        const key = `${got.candidate}\u0000${got.field}`;
-        if (!results.has(key)) results.set(key, []);
-        results.get(key)!.push(...got.outcomes);
-        done += job.seeds.length;
-        const secs = (performance.now() - t0) / 1000;
-        process.stderr.write(
-          `\r${done} / ${total} matches, ${secs.toFixed(0)} s, ~${(((total - done) * secs) / done / 60).toFixed(1)} min left   `,
-        );
-      }
-      w.postMessage(null);
-    }),
-  );
+  const got = await runInWorkers<Job, JobResult>(new URL(import.meta.url), WORKER_MARK, jobs, {
+    workers,
+    size: (job) => job.seeds.length,
+    progress: (done) => {
+      const secs = (performance.now() - t0) / 1000;
+      process.stderr.write(
+        `\r${done} / ${total} matches, ${secs.toFixed(0)} s, ~${(((total - done) * secs) / done / 60).toFixed(1)} min left   `,
+      );
+    },
+  });
+  for (const r of got) {
+    const key = `${r.candidate}\u0000${r.field}`;
+    if (!results.has(key)) results.set(key, []);
+    results.get(key)!.push(...r.outcomes);
+  }
   const secs = (performance.now() - t0) / 1000;
   process.stderr.write(
     `\r${total} matches in ${secs.toFixed(0)} s (${((secs * workers * 1000) / total).toFixed(0)} ms per match per worker)\n`,

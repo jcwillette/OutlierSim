@@ -4,7 +4,8 @@
  * fast-forward, follow a robot) and gets a short win-probability run in Web Workers. Screenshots go to
  * test-results/<game>.png, <game>-watch.png and <game>-winprob.png.
  *
- *   npm run test:e2e      (builds first; needs Playwright + Chromium)
+ *   npm run test:e2e                              (builds first; needs Playwright + Chromium)
+ *   node tests/e2e/smoke.cjs --game <id>[,<id>]    (only these games, on the last build)
  *
  * In the cloud container Playwright/Chromium are preinstalled globally. CI installs them.
  */
@@ -29,8 +30,14 @@ const OUT = path.join(__dirname, '..', '..', 'test-results');
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     await page.goto(`${BASE}/?dev=1`);
     await page.waitForSelector('select[aria-label="Game"] option', { state: 'attached' });
-    const ids = await page.$$eval('select[aria-label="Game"] option', (os) => os.map((o) => o.value));
-    if (!ids.length) throw new Error('no games in menu');
+    const all = await page.$$eval('select[aria-label="Game"] option', (os) => os.map((o) => o.value));
+    if (!all.length) throw new Error('no games in menu');
+    // --game <id>[,<id>]: only these games (while building one).
+    const onlyAt = process.argv.indexOf('--game');
+    const only = onlyAt >= 0 ? process.argv[onlyAt + 1].split(',') : null;
+    const ids = only ? all.filter((id) => only.includes(id)) : all;
+    if (only && ids.length !== only.length)
+      throw new Error(`--game ${only.join(',')}: not in the menu (${all.join(', ')})`);
     for (const id of ids) {
       const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
       const errors = [];

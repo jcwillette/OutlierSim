@@ -252,7 +252,7 @@ describe('MonteCarloRun', () => {
     expect(run.etaSec).toBeNull();
   });
 
-  it('a pool keeps workers between runs and ignores a stopped run\'s late replies', async () => {
+  it("a pool keeps workers between runs and ignores a stopped run's late replies", async () => {
     let made = 0;
     const pool = new MonteCarloPool(() => {
       made++;
