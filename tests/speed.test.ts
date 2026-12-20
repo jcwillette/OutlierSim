@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { attachBots, nearZone, zoneCheck } from '../src/engine/ai/bot.ts';
 import { NavGrid, obstacleFootprints, type DynamicObstacle } from '../src/engine/ai/navgrid.ts';
 import { PointIndex } from '../src/engine/ai/spatial.ts';
-import { stepWorld } from '../src/engine/sim/bodyState.ts';
+import { applyImpulse, setAngvel, stepWorld } from '../src/engine/sim/bodyState.ts';
 import { Match, initPhysics, robotGap } from '../src/engine/sim/index.ts';
 import { distToRegion, makeRng, pointInRegion, yawFromQuat } from '../src/engine/sim/math.ts';
 import { findGame } from '../src/games/index.ts';
@@ -94,6 +94,58 @@ describe('stepWorld', () => {
     expect(b.bodies.map((x) => [x.translation(), x.linvel()])).toEqual(
       a.bodies.map((x) => [x.translation(), x.linvel()]),
     );
+  });
+
+  it('leaves the clock as it found it, even when the step throws', () => {
+    const before = performance.now;
+    const w = new RAPIER.World({ x: 0, y: 0, z: -9.81 });
+    stepWorld(w);
+    expect(performance.now).toBe(before);
+    expect(performance.now()).toBeGreaterThan(0);
+    // A broken pipeline must not leave the no-op clock behind.
+    const broken = {
+      ...w,
+      physicsPipeline: {
+        raw: {
+          step: () => {
+            throw new Error('boom');
+          },
+        },
+      },
+    };
+    expect(() => stepWorld(broken as unknown as RAPIER.World)).toThrow('boom');
+    expect(performance.now).toBe(before);
+  });
+});
+
+describe('raw body writes', () => {
+  it('applyImpulse and setAngvel do exactly what the Rapier wrappers do', () => {
+    // One body per world, so the two never touch.
+    const make = () => {
+      const w = new RAPIER.World({ x: 0, y: 0, z: 0 });
+      const b = w.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 0, 1));
+      w.createCollider(RAPIER.ColliderDesc.cuboid(0.4, 0.4, 0.2).setMass(50), b);
+      return { w, b };
+    };
+    const { w: wa, b: a } = make();
+    const { w: wb, b } = make();
+    const rng = makeRng(11);
+    for (let i = 0; i < 50; i++) {
+      const [x, y, z] = [rng() * 40 - 20, rng() * 40 - 20, rng() * 4 - 2];
+      a.applyImpulse({ x, y, z }, true);
+      applyImpulse(b, x, y, z);
+      const [p, q, r] = [rng() * 6 - 3, rng() * 6 - 3, rng() * 6 - 3];
+      a.setAngvel({ x: p, y: q, z: r }, true);
+      setAngvel(b, p, q, r);
+      wa.step();
+      stepWorld(wb);
+      expect([b.translation(), b.linvel(), b.angvel(), b.rotation()]).toEqual([
+        a.translation(),
+        a.linvel(),
+        a.angvel(),
+        a.rotation(),
+      ]);
+    }
   });
 });
 

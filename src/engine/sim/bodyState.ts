@@ -152,19 +152,22 @@ export function stepWorld(w: RAPIER.World): void {
   let g = rawGravity.get(w);
   if (!g) rawGravity.set(w, (g = RAPIER.VectorOps.intoRaw(w.gravity) as unknown as RawVectorLike));
   clock.now = NO_CLOCK;
-  (w.physicsPipeline.raw as unknown as RawPipelineLike).step(
-    g,
-    w.integrationParameters.raw,
-    w.islands.raw,
-    w.broadPhase.raw,
-    w.narrowPhase.raw,
-    w.bodies.raw,
-    w.colliders.raw,
-    w.softBodies.raw,
-    w.impulseJoints.raw,
-    w.multibodyJoints.raw,
-    w.ccdSolver.raw,
-  );
-  restoreClock();
+  try {
+    (w.physicsPipeline.raw as unknown as RawPipelineLike).step(
+      g,
+      w.integrationParameters.raw,
+      w.islands.raw,
+      w.broadPhase.raw,
+      w.narrowPhase.raw,
+      w.bodies.raw,
+      w.colliders.raw,
+      w.softBodies.raw,
+      w.impulseJoints.raw,
+      w.multibodyJoints.raw,
+      w.ccdSolver.raw,
+    );
+  } finally {
+    restoreClock();
+  }
   bodyEpoch++;
 }
