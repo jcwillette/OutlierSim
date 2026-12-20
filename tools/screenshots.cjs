@@ -3,10 +3,12 @@
  * and driver cameras at a few points of a bot-vs-bot match, to put next to the manual's drawings and
  * the reveal video. Runs on the last production build (`npm run build` first).
  *
- *   node tools/screenshots.cjs --game <id> [--times 1,20,80,140] [--out test-results/shots]
+ *   node tools/screenshots.cjs --game <id> [--times 1,20,80,140] [--out test-results/shots] [--seed N]
  *
  * Writes <out>/<id>/t<seconds>-<camera>.png and <out>/<id>/driver-start.png (the student's first
- * view in play mode), then lists them.
+ * view in play mode), then lists them. `--seed` plays the same bot match every time (the win
+ * probability's replay), so two sets of shots differ only where the rendering does (the chase
+ * camera still eases by wall-clock time, so it can sit a little differently).
  */
 const { chromium } = require('playwright');
 const fs = require('node:fs');
@@ -23,10 +25,13 @@ const CAMERAS = ['overhead', 'sideline', 'chase', 'driver'];
 (async () => {
   const id = argOf('game');
   if (!id) {
-    console.error('usage: node tools/screenshots.cjs --game <id> [--times 1,20,80,140] [--out dir]');
+    console.error(
+      'usage: node tools/screenshots.cjs --game <id> [--times 1,20,80,140] [--out dir] [--seed N]',
+    );
     process.exit(2);
   }
   const times = argOf('times', '1,20,80,140').split(',').map(Number);
+  const seed = argOf('seed', null);
   const out = path.join(argOf('out', path.join('test-results', 'shots')), id);
   if (!fs.existsSync(path.join('dist', 'index.html'))) {
     console.error('No dist/ build: run `npm run build` first.');
@@ -78,7 +83,8 @@ const CAMERAS = ['overhead', 'sideline', 'chase', 'driver'];
       await w.selectOption('select[aria-label="blue alliance preset"]', preset);
       await w.waitForSelector('button.primary');
     }
-    await w.click('button.primary');
+    if (seed !== null) await w.evaluate((n) => globalThis.outlierSim.start(n), Number(seed));
+    else await w.click('button.primary');
     await started(w);
     await w.keyboard.press('BracketRight');
     await w.keyboard.press('BracketRight');

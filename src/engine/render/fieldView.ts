@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { restHeight, type ExpandedGame, type XElement } from '../sim/expand.ts';
 import { eulerToQuat, regionOutline } from '../sim/math.ts';
 import type { Match, Piece, Robot } from '../sim/match.ts';
@@ -39,7 +40,8 @@ function pieceGeometry(shape: PieceShape): THREE.BufferGeometry {
   }
 }
 
-function elementMesh(e: XElement): THREE.Mesh {
+/** A field element's geometry in field coordinates (its pose baked in), non-indexed so it can merge. */
+function elementGeometry(e: XElement): THREE.BufferGeometry {
   let geo: THREE.BufferGeometry;
   switch (e.shape.kind) {
     case 'box':
@@ -54,35 +56,93 @@ function elementMesh(e: XElement): THREE.Mesh {
       geo = new ConvexGeometry(e.shape.vertices.map((v) => new THREE.Vector3(v.x, v.y, v.z)));
       break;
   }
-  const opacity = e.opacity ?? (e.solid === false ? 0.35 : 1);
-  const mat = new THREE.MeshStandardMaterial({
-    color: colorFor(e.color, e.alliance),
-    roughness: 0.6,
-    metalness: 0.1,
-    transparent: opacity < 1,
-    opacity,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(e.position.x, e.position.y, e.position.z);
+  if (geo.index) {
+    const flat = geo.toNonIndexed();
+    geo.dispose();
+    geo = flat;
+  }
+  // Untextured, so no uv (a hull has none; merged geometries need the same attributes).
+  geo.deleteAttribute('uv');
   const r = e.rotation ?? {};
-  mesh.rotation.set(r.roll ?? 0, r.pitch ?? 0, r.yaw ?? 0, 'ZYX');
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
+  const pose = new THREE.Matrix4().compose(
+    new THREE.Vector3(e.position.x, e.position.y, e.position.z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(r.roll ?? 0, r.pitch ?? 0, r.yaw ?? 0, 'ZYX')),
+    new THREE.Vector3(1, 1, 1),
+  );
+  return geo.applyMatrix4(pose);
 }
 
-function outline(
-  region: Region2D,
-  color: THREE.ColorRepresentation,
-  z = 0.004,
-  opacity = 0.9,
-): THREE.LineLoop {
+/**
+ * The static field elements, merged into one mesh per look (color and opacity): the scene draws
+ * (and shadows) a handful of meshes instead of one per element. 2025's field has 72 elements.
+ */
+function elementMeshes(elements: readonly XElement[]): THREE.Mesh[] {
+  const groups = new Map<string, { mat: THREE.MeshStandardMaterial; geos: THREE.BufferGeometry[] }>();
+  for (const e of elements) {
+    const opacity = e.opacity ?? (e.solid === false ? 0.35 : 1);
+    const color = new THREE.Color(colorFor(e.color, e.alliance));
+    const key = `${color.getHex()}:${opacity}`;
+    let g = groups.get(key);
+    if (!g) {
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.6,
+        metalness: 0.1,
+        transparent: opacity < 1,
+        opacity,
+      });
+      groups.set(key, (g = { mat, geos: [] }));
+    }
+    g.geos.push(elementGeometry(e));
+  }
+  const out: THREE.Mesh[] = [];
+  for (const { mat, geos } of groups.values()) {
+    const merged = mergeGeometries(geos);
+    if (!merged) throw new Error('field elements with unlike geometry attributes');
+    for (const g of geos) g.dispose();
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    out.push(mesh);
+  }
+  return out;
+}
+
+/** The segments of a region's outline at height `z`, in pairs, for a `LineSegments`. */
+function outlineSegments(region: Region2D, z: number): THREE.Vector3[] {
   const pts = regionOutline(region).map((p) => new THREE.Vector3(p.x, p.y, z));
-  const line = new THREE.LineLoop(
-    new THREE.BufferGeometry().setFromPoints(pts),
-    new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }),
-  );
-  return line;
+  const segs: THREE.Vector3[] = [];
+  for (let i = 0; i < pts.length; i++) segs.push(pts[i]!, pts[(i + 1) % pts.length]!);
+  return segs;
+}
+
+/**
+ * Collects region outlines and draws all those of one look (color, height, opacity) as a single
+ * `LineSegments`: one draw call for every zone, target footprint and station of a kind.
+ */
+class OutlineBatch {
+  private readonly groups = new Map<
+    string,
+    { color: THREE.Color; z: number; opacity: number; pts: THREE.Vector3[] }
+  >();
+
+  add(region: Region2D, color: THREE.ColorRepresentation, z = 0.004, opacity = 0.9): void {
+    const c = new THREE.Color(color);
+    const key = `${c.getHex()}:${z}:${opacity}`;
+    let g = this.groups.get(key);
+    if (!g) this.groups.set(key, (g = { color: c, z, opacity, pts: [] }));
+    g.pts.push(...outlineSegments(region, z));
+  }
+
+  build(): THREE.LineSegments[] {
+    return [...this.groups.values()].map(
+      (g) =>
+        new THREE.LineSegments(
+          new THREE.BufferGeometry().setFromPoints(g.pts),
+          new THREE.LineBasicMaterial({ color: g.color, transparent: g.opacity < 1, opacity: g.opacity }),
+        ),
+    );
+  }
 }
 
 export function textSprite(text: string, color = '#fff', bg = 'rgba(0,0,0,0.55)', scale = 0.5): THREE.Sprite {
@@ -191,19 +251,18 @@ export class FieldView {
     wall(L / 2, W + 0.05, L, 0.1, 0xdddddd);
     wall(-0.05, W / 2, 0.1, W, ALLIANCE_COLOR.blue);
     wall(L + 0.05, W / 2, 0.1, W, ALLIANCE_COLOR.red);
+    const lines = new OutlineBatch();
     // center line
-    this.scene.add(
-      outline({ kind: 'rect', min: { x: L / 2 - 0.025, y: 0 }, max: { x: L / 2 + 0.025, y: W } }, 0xffffff),
-    );
+    lines.add({ kind: 'rect', min: { x: L / 2 - 0.025, y: 0 }, max: { x: L / 2 + 0.025, y: W } }, 0xffffff);
 
-    for (const e of game.elements) this.scene.add(elementMesh(e));
+    for (const m of elementMeshes(game.elements)) this.scene.add(m);
     for (const z of game.zones) {
       if (z.visible === false) continue;
-      this.scene.add(outline(z.region, z.alliance ? ALLIANCE_COLOR[z.alliance] : 0xffffff, 0.003, 0.7));
+      lines.add(z.region, z.alliance ? ALLIANCE_COLOR[z.alliance] : 0xffffff, 0.003, 0.7);
     }
     for (const t of game.targets) {
       const c = t.alliance ? ALLIANCE_COLOR[t.alliance] : 0xffffff;
-      if (t.place) this.scene.add(outline(t.place.zone, c, 0.006, 0.45));
+      if (t.place) lines.add(t.place.zone, c, 0.006, 0.45);
       if (t.aperture) {
         const ap = t.aperture;
         const box = new THREE.LineSegments(
@@ -216,7 +275,7 @@ export class FieldView {
       }
     }
     for (const st of game.stations) {
-      this.scene.add(outline(st.zone, st.alliance ? ALLIANCE_COLOR[st.alliance] : 0xffffff, 0.006, 0.8));
+      lines.add(st.zone, st.alliance ? ALLIANCE_COLOR[st.alliance] : 0xffffff, 0.006, 0.8);
       const type = game.def.pieces.find((p) => p.id === st.pieceTypes[0]);
       if (st.display && type) {
         const mesh = new THREE.Mesh(
@@ -230,13 +289,18 @@ export class FieldView {
         this.stationPieces.push({ key: `${st.id}:${st.alliance ?? 'blue'}`, supply: st.supply ?? 1, mesh });
       }
     }
+    for (const o of lines.build()) this.scene.add(o);
+    // Endgame zones pulse together (see `sync`), so they are their own batch.
+    const endgameLines = new OutlineBatch();
     for (const a of game.endgame) {
       for (const z of a.zones) {
-        const o = outline(z, a.alliance ? ALLIANCE_COLOR[a.alliance] : 0xffffff, 0.008);
-        (o.material as THREE.LineBasicMaterial).color.offsetHSL(0, 0, 0.2);
-        this.endgameZones.push(o);
-        this.scene.add(o);
+        const c = new THREE.Color(a.alliance ? ALLIANCE_COLOR[a.alliance] : 0xffffff).offsetHSL(0, 0, 0.2);
+        endgameLines.add(z, c, 0.008);
       }
+    }
+    for (const o of endgameLines.build()) {
+      this.endgameZones.push(o);
+      this.scene.add(o);
     }
 
     this.playerRing = new THREE.Mesh(
@@ -446,7 +510,7 @@ export class FieldView {
     for (const sp of this.stationPieces) sp.mesh.visible = (match.stationUsed.get(sp.key) ?? 0) < sp.supply;
     const pulse = match.isEndgame ? 0.6 + 0.4 * Math.sin(match.time * 6) : 0.35;
     for (const o of this.endgameZones) {
-      const mat = (o as THREE.LineLoop).material as THREE.LineBasicMaterial;
+      const mat = (o as THREE.LineSegments).material as THREE.LineBasicMaterial;
       mat.transparent = true;
       mat.opacity = pulse;
     }
