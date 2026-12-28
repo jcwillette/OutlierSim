@@ -45,7 +45,8 @@ GAME=<id>[,<id>] npx vitest run tests/games.test.ts tests/audit.test.ts tests/sy
 node tests/e2e/smoke.cjs --game <id> # the browser smoke test for one game, on the last build
 npm run shots -- --game <id> [--times 1,20,80,140] [--seed N]   # overhead / sideline / chase / driver screenshots of a bot match -> test-results/shots/<id>/ (on the last build; --seed replays one match, held on the exact physics step: overhead and driver shots are then pixel-identical across runs)
 tools/ingest-manual.sh <manual.pdf> <id> [--page N]   # -> work/<id>/manual/ (text per page, topic index, sheets, figures)
-tools/ingest-video.sh <video-file-or-URL> <id> [secs] # -> work/<id>/video/ (frames, scene changes, sheets, captions)
+tools/ingest-video.sh <video-file-or-URL> <id> [secs] # -> work/<id>/video/ (frames, scene changes, sheets, captions); a YouTube URL tries the Internet Archive's mirror, then yt-dlp
+tools/ingest-browser-frames.sh <id> [--captions f] [--source URL] <sec>=<shot.jpg> ...   # built-in-browser screenshots (tools/browser-video.js) -> the same work/<id>/video/ layout
 ```
 
 CI (`.github/workflows/ci.yml`) runs lint, format check, typecheck, test and build on every PR, plus an `e2e` job that installs Playwright. `pages.yml` deploys `dist/` on push to `main`, with `VITE_BASE=/<repo>/`.
@@ -185,7 +186,7 @@ Environment notes:
 - `www.thebluealliance.com` is proxy-authenticated in the cloud container, so no key is needed. Elsewhere, set `TBA_KEY`.
 - Node's `fetch` only uses the proxy with `NODE_USE_ENV_PROXY=1`. The `calibrate` script sets it.
 - TBA responses are cached in `work/tba-cache/`.
-- YouTube: even when the network allows its pages, YouTube's own bot check refuses video downloads from the cloud container ("Sign in to confirm you're not a bot", every yt-dlp client, 2026-11). Ask the user to upload reveal or match videos.
+- YouTube: even with the network open, YouTube's own bot check refuses video downloads from the cloud container ("Sign in to confirm you're not a bot", every yt-dlp client, 2026-11 and 2026-12-28). Don't get round it (no cookies). Routes that work, in the skill's Inputs: the Internet Archive's mirror when someone saved one (`ingest-video.sh` checks), the owner's built-in browser on their linked computer (`tools/browser-video.js`: 1080p frames by screenshot and the narration from the transcript panel), or an upload.
 - FIRST's manual blob storage (`firstfrc.blob.core.windows.net`) is reachable.
 
 ## Workflow and project memory

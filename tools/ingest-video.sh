@@ -3,8 +3,12 @@
 #
 #   tools/ingest-video.sh <video-file-or-URL> <game-id> [interval-seconds=3]
 #
-# URLs need yt-dlp (pip install yt-dlp) AND network access to the video host. Cloud sessions usually
-# block YouTube: ask the user to upload the video file instead.
+# A YouTube URL is tried first on the Internet Archive's mirror (archive.org item youtube-<id>,
+# saved there by volunteers: the 2025 game animation was mirrored ~90 min after it went up, 2023's
+# and 2024's never were), then once with yt-dlp (pip install yt-dlp). YouTube's bot check refuses
+# yt-dlp from the cloud container (2026-11, 2026-12-28), so when both fail this prints the other
+# routes: the owner's built-in browser (tools/browser-video.js + tools/ingest-browser-frames.sh)
+# or an upload. Never pass cookies or otherwise get round the bot check.
 #
 # Output (git-ignored): work/<game-id>/video/
 #   video.*                 the video (if downloaded)
@@ -30,13 +34,56 @@ fi
 out="work/${game}/video"
 mkdir -p "$out/frames" "$out/scenes" "$out/sheets"
 
-if [[ "$src" =~ ^https?:// ]]; then
-  if ! command -v yt-dlp >/dev/null; then
-    echo "yt-dlp not installed. Try: pip install yt-dlp  (or ask the user to upload the video file)" >&2
-    exit 2
+# The Internet Archive's copy of a YouTube video, if anyone saved one: the largest video file and the
+# English subtitles (uploaded before auto-generated). Returns 1 when there is none.
+archive_copy() {
+  local id="$1" meta files
+  meta=$(curl -sfL --max-time 30 "https://archive.org/metadata/youtube-${id}") || return 1
+  files=$(printf '%s' "$meta" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+fs = d.get("files") or []
+vids = sorted((f for f in fs if f["name"].rsplit(".", 1)[-1] in ("mp4", "webm", "mkv")),
+              key=lambda f: -int(f.get("size") or 0))
+subs = [f["name"] for f in fs if f["name"].endswith((".en.srt", ".en.vtt"))]
+subs += [f["name"] for f in fs if f["name"].endswith(".en.asr.srt")]
+if vids: print(vids[0]["name"]); print(subs[0] if subs else "")
+') || return 1
+  local vname sname
+  vname=$(sed -n 1p <<< "$files")
+  sname=$(sed -n 2p <<< "$files")
+  [[ -n "$vname" ]] || return 1
+  echo "Internet Archive copy: https://archive.org/details/youtube-${id} ($vname)"
+  curl -sfL --retry 3 -o "$out/video.${vname##*.}" "https://archive.org/download/youtube-${id}/${vname}" || return 1
+  if [[ -n "$sname" ]]; then
+    curl -sfL -o "$out/video.en.${sname##*.}" "https://archive.org/download/youtube-${id}/${sname}" || true
+    [[ "$sname" == *.vtt ]] && ffmpeg -v error -y -i "$out/video.en.vtt" "$out/video.en.srt" || true
   fi
-  yt-dlp -f 'bv*[height<=720]+ba/b[height<=720]/b' --write-auto-subs --write-subs --sub-langs 'en.*' \
-    --convert-subs srt -o "$out/video.%(ext)s" "$src"
+  echo "source: https://archive.org/details/youtube-${id} (mirror of $src)" > "$out/source.txt"
+}
+
+if [[ "$src" =~ ^https?:// ]]; then
+  ytid=""
+  if [[ "$src" =~ (youtube\.com/(watch\?(.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([A-Za-z0-9_-]{11}) ]]; then
+    ytid="${BASH_REMATCH[4]}"
+  fi
+  if [[ -n "$ytid" ]] && archive_copy "$ytid"; then
+    :
+  elif command -v yt-dlp >/dev/null &&
+    yt-dlp -f 'bv*[height<=720]+ba/b[height<=720]/b' --write-auto-subs --write-subs --sub-langs 'en.*' \
+      --convert-subs srt -o "$out/video.%(ext)s" "$src"; then
+    echo "source: $src" > "$out/source.txt"
+  else
+    command -v yt-dlp >/dev/null || echo "yt-dlp is not installed (pip install yt-dlp)." >&2
+    cat >&2 << EOF
+Couldn't download $src: no Internet Archive copy${ytid:+ (archive.org/details/youtube-$ytid)}, and yt-dlp failed.
+Don't get round YouTube's bot check (no cookies). Instead:
+  - In a session linked to the owner's computer, open the video in the built-in browser and run
+    tools/browser-video.js there (frames + narration), then tools/ingest-browser-frames.sh; or
+  - ask the owner to upload the video file and run this script on it.
+EOF
+    exit 3
+  fi
   video=$(ls "$out"/video.* | grep -vE '\.(srt|vtt)$' | head -1)
 else
   video="$src"
