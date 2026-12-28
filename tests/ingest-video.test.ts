@@ -73,3 +73,68 @@ describe.skipIf(!ffmpeg)('ingest-video.sh', () => {
     expect(existsSync(join(out, 'captions.txt'))).toBe(false);
   });
 });
+
+/** A browser-window screenshot: a 16:9 frame (test pattern) letterboxed in a taller black window. */
+function makeScreenshot(path: string): void {
+  execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=320x180:rate=1:duration=1',
+      '-vf',
+      'pad=320:240:0:30:black',
+      '-frames:v',
+      '1',
+      path,
+    ],
+    { stdio: 'pipe', timeout: 60_000 },
+  );
+}
+
+describe.skipIf(!ffmpeg)('ingest-browser-frames.sh', () => {
+  it('crops built-in-browser screenshots to the video, names them by second, copies the narration', () => {
+    const root = mkdtempSync(join(tmpdir(), 'outliersim-ingest-browser-'));
+    const shot = join(root, 'shot.jpg');
+    makeScreenshot(shot);
+    const transcript = join(root, 'transcript.txt');
+    execFileSync('sh', ['-c', `printf '0:10 Welcome\\n' > '${transcript}'`]);
+    const script = join(process.cwd(), 'tools/ingest-browser-frames.sh');
+    execFileSync(
+      script,
+      [
+        'test-game',
+        '--captions',
+        transcript,
+        '--source',
+        'https://example.test/v',
+        `5=${shot}`,
+        `40=${shot}`,
+      ],
+      { cwd: root, stdio: 'pipe', timeout: 120_000 },
+    );
+    const out = join(root, 'work/test-game/video');
+    expect(readdirSync(join(out, 'frames')).sort()).toEqual(['t0005.jpg', 't0040.jpg']);
+    const size = execFileSync('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'stream=width,height',
+      '-of',
+      'csv=p=0',
+      join(out, 'frames/t0005.jpg'),
+    ])
+      .toString()
+      .trim();
+    expect(size).toBe('320,180');
+    expect(readFileSync(join(out, 'captions.txt'), 'utf8')).toBe('0:10 Welcome\n');
+    expect(readFileSync(join(out, 'source.txt'), 'utf8')).toMatch(/^source: https:\/\/example\.test\/v\n/);
+    if (montage) {
+      expect(readdirSync(join(out, 'sheets'))).toEqual(['sheet01.jpg']);
+    }
+  });
+});
